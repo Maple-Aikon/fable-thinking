@@ -173,6 +173,48 @@ fn an_unconfigured_config_falls_back_to_the_offline_scorer() {
 }
 
 #[test]
+fn graph_without_a_goal_is_rejected() {
+    assert_eq!(
+        run(vec!["graph".to_string()], &ready_config("graph-cfg")),
+        2
+    );
+}
+
+#[test]
+fn graph_without_a_model_is_rejected() {
+    // The search has no offline mode: every node is written and judged by the
+    // model, so a missing key is a usage error, not a degraded run.
+    assert_eq!(
+        run(
+            vec![
+                "graph".to_string(),
+                "--goal".to_string(),
+                "the service keeps serving".to_string(),
+            ],
+            &ready_config("graph-nomodel-cfg"),
+        ),
+        2
+    );
+}
+
+#[test]
+fn an_unknown_strategy_is_rejected() {
+    assert_eq!(
+        run(
+            vec![
+                "solve".to_string(),
+                "--strategy".to_string(),
+                "nonsense".to_string(),
+                "--goal".to_string(),
+                "the service keeps serving".to_string(),
+            ],
+            &ready_config("strategy-cfg"),
+        ),
+        2
+    );
+}
+
+#[test]
 fn a_broken_config_is_an_error_not_a_silent_default() {
     let dir = temp_dir("broken-config");
     let config_path = dir.join("goot-config.json");

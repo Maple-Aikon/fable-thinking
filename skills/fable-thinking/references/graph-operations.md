@@ -188,6 +188,76 @@ attack report, floor report, trace, token usage); `--out DIR` writes
 bodies stay inside the binary, so only the answer, the table and the trace
 cost your context.
 
+## The Graph-of-Thought search (`goot graph`)
+
+`solve` is a **star**: N independent branches, no edges between them, one
+level, one merge at the end. That is the right shape for most work and the
+wrong shape when the answer needs several *steps* of search — when the first
+route is wrong, when two routes have to be reconciled, or when a branch only
+becomes good after its weakest link is repaired.
+
+`goot graph` searches a **DAG** instead:
+
+- every **node** is a partial solution with a value (the rubric score),
+- every **edge** is an operation: `GENERATE` (a materially different route),
+  `ENHANCE` (the same route with its known weakness repaired) or `AGGREGATE`
+  (two routes merged into one node),
+- a node may have **more than one parent**. That is what a tree cannot do,
+  and it is where the interesting candidates come from: two routes that meet
+  and must be reconciled rather than averaged.
+
+The traversal is **breadth-first with a beam**. Each level is scored by the
+judge, the red team kills what it can, the survivors become the frontier, and
+the frontier is expanded. The search stops at the depth limit or when the
+call budget runs out — never later, and never silently.
+
+```bash
+# Two levels, four roots, a beam of two, two children each
+goot graph --goal "<the end-state>" --ask "<the request as asked>" \
+           --depth 2 --roots 4 --beam 2 --expand 2 --keep 2 \
+           --out /tmp/goot-graph
+
+# The same search through the solve entry point
+goot solve --strategy graph --goal "<the end-state>"
+```
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--depth <n>` | 2 | Levels to search. `--depth 1` is the plain fan-out. |
+| `--roots <n>` | 4 | Root nodes generated at level 0. |
+| `--beam <n>` | 2 | Nodes that survive per level and get expanded. |
+| `--expand <n>` | 2 | Children per surviving node (one `GENERATE`, one `ENHANCE`). |
+| `--aggregate` | on | Create `AGGREGATE` nodes — a node with two parents. |
+| `--no-aggregate` | — | Never merge two parents into one node. |
+| `--max-calls <n>` | 32 | Hard cap on model calls. The search stops at the cap and says so. |
+
+**What comes back.** `--out DIR` writes `answer.md`, `graph.json` (nodes,
+edges, levels, scores, kills), `graph.dot` (Graphviz source — `dot -Tsvg
+graph.dot` draws the search), `graph.md` (a readable outline, level by
+level), `run.json` and `trace.md`. `--json` prints the same envelope on
+stdout.
+
+**Cost.** A two-level search with the defaults makes roughly 25 model calls:
+4 root generations, 4 judgements, 1 attack, 4 children, 1 aggregate, 5
+judgements, 1 attack, 1 merge — plus retries when a child lands too close to
+a sibling. `--max-calls` is the ceiling, not the expectation. A `depth 3`
+search costs roughly twice as much as a `depth 2` one.
+
+**When to use which.** Use `solve` when the branches are *answers* and one of
+them is likely right — it is cheaper and easier to read. Use `graph` when the
+work has stages, when the first attempt is usually wrong, or when the answer
+needs two routes reconciled. Do not use it to look thorough: the artifacts
+show the search, and a deeper search of a shallow question is still a shallow
+question.
+
+**Honest limits.** The red team's kill applies to a node *and everything
+below it* — a child of a killed parent inherits the flaw. An `AGGREGATE` node
+merges two parents; it does not average two contradictions, and the prompt
+tells the model to resolve the disagreement explicitly. A failed model call
+anywhere in the search marks the run `degraded` (exit code 3): a graph with a
+missing merge edge is weaker evidence than one with it, and the tool says so
+instead of shipping it as a clean success.
+
 ## Running the pipeline without the binary
 
 The binary is a convenience, not a dependency. In any harness:

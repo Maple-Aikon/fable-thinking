@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::floor::{self, FloorReport};
 use crate::json::{extract_json_object, Json};
-use crate::llm::Llm;
+use crate::llm::{CallBudget, Llm};
 use crate::prompts;
 use crate::rubric::{self, Persona, Score, ScoreSource};
 use crate::util::{jaccard, truncate_words};
@@ -294,87 +294,122 @@ pub fn generate_branches(
     config: &PipelineConfig,
     trace: &mut Vec<String>,
 ) -> Result<Vec<Branch>, String> {
-    let mut branches: Vec<Branch> = Vec::new();
+    let budget = CallBudget::unlimited();
+    let mut branches = Vec::new();
+    generate_branches_with(llm, config, trace, &budget, &mut branches)?;
+    Ok(branches)
+}
+
+/// The same fan-out, with a hard cap on the number of model calls it may
+/// make. The branches produced before the cap was reached are kept in `out`
+/// even when the run stops early — a partial fan-out is still a fan-out.
+pub fn generate_branches_with(
+    llm: &dyn Llm,
+    config: &PipelineConfig,
+    trace: &mut Vec<String>,
+    budget: &CallBudget,
+    out: &mut Vec<Branch>,
+) -> Result<(), String> {
     let count = config.branches.max(1);
 
     for index in 0..count {
         let persona: &Persona = &rubric::PERSONAS[index % rubric::PERSONAS.len()];
-        let prior: Vec<(String, String)> = branches
-            .iter()
-            .map(|b| (b.id.clone(), b.summary.clone()))
-            .collect();
-
-        let prompt = prompts::generate_branch(&config.goal, &config.ask, persona, &prior);
-        let reply = llm.chat(&prompt.system, &prompt.user, config.temperature_generate)?;
-        let mut text = reply.content.trim().to_string();
-        if text.is_empty() {
-            return Err(format!(
-                "branch {} ({}) came back empty from the model",
-                index + 1,
-                persona.id
-            ));
-        }
-        let mut regenerated = false;
-        let mut similarity = max_similarity(&text, &branches);
-
-        if similarity > config.diversity_threshold {
-            regenerated = true;
-            let closest = closest_branch(&text, &branches);
-            let retry_prompt = prompts::generate_branch(
-                &config.goal,
-                &config.ask,
-                persona,
-                &prior,
-            );
-            let extra = format!(
-                "\n\nYour previous attempt was too similar to branch {} ({}): \"{}\"\nTake a materially different route: different mechanism, different evidence, different conclusion if the evidence leads there.",
-                closest.0,
-                closest.1,
-                truncate_words(&closest.2, 40)
-            );
-            match llm.chat(
-                &retry_prompt.system,
-                &format!("{}{}", retry_prompt.user, extra),
-                config.temperature_generate,
-            ) {
-                Ok(retry) => {
-                    let candidate = retry.content.trim().to_string();
-                    if !candidate.is_empty() {
-                        text = candidate;
-                        similarity = max_similarity(&text, &branches);
-                    }
-                }
-                Err(err) => {
-                    trace.push(format!(
-                        "branch {}: diversity retry failed ({}), keeping first attempt",
-                        index + 1,
-                        err
-                    ));
-                }
-            }
-            trace.push(format!(
-                "branch {}: regenerated (similarity {:.2} -> {:.2})",
-                index + 1,
-                max_similarity(&reply.content, &branches),
-                similarity
-            ));
-        }
-
-        let summary = summarize(&text);
-        branches.push(Branch {
-            id: format!("b{}", index + 1),
-            persona: persona.id.to_string(),
-            persona_name: persona.name.to_string(),
-            text,
-            summary,
-            max_similarity: similarity,
-            regenerated,
-            prompt_tokens: reply.prompt_tokens,
-            completion_tokens: reply.completion_tokens,
-        });
+        let branch = generate_branch(llm, config, persona, out, "", budget, trace)?;
+        out.push(branch);
     }
 
-    Ok(branches)
+    Ok(())
+}
+
+/// One branch: the model answers from `persona`'s angle and is pushed away
+/// from the branches that already exist when it lands too close to one of
+/// them. `extra` is appended to the prompt — that is how the Graph-of-Thought
+/// engine asks for a repair, a different route or a merge.
+pub fn generate_branch(
+    llm: &dyn Llm,
+    config: &PipelineConfig,
+    persona: &Persona,
+    existing: &[Branch],
+    extra: &str,
+    budget: &CallBudget,
+    trace: &mut Vec<String>,
+) -> Result<Branch, String> {
+    let prior: Vec<(String, String)> = existing
+        .iter()
+        .map(|b| (b.id.clone(), b.summary.clone()))
+        .collect();
+
+    let prompt = prompts::generate_branch(&config.goal, &config.ask, persona, &prior);
+    let user = if extra.trim().is_empty() {
+        prompt.user.clone()
+    } else {
+        format!("{}\n\n{}", prompt.user.trim(), extra.trim())
+    };
+    if !budget.take() {
+        return Err(crate::llm::BUDGET_EXHAUSTED.to_string());
+    }
+    let reply = llm.chat(&prompt.system, &user, config.temperature_generate)?;
+    let mut text = reply.content.trim().to_string();
+    if text.is_empty() {
+        return Err(format!(
+            "branch {} ({}) came back empty from the model",
+            existing.len() + 1,
+            persona.id
+        ));
+    }
+    let mut regenerated = false;
+    let mut similarity = max_similarity(&text, existing);
+
+    if similarity > config.diversity_threshold {
+        regenerated = true;
+        let closest = closest_branch(&text, existing);
+        let retry_prompt = prompts::generate_branch(&config.goal, &config.ask, persona, &prior);
+        let extra_msg = format!(
+            "\n\nYour previous attempt was too similar to branch {} ({}): \"{}\"\nTake a materially different route: different mechanism, different evidence, different conclusion if the evidence leads there.",
+            closest.0,
+            closest.1,
+            truncate_words(&closest.2, 40)
+        );
+        match llm.chat(
+            &retry_prompt.system,
+            &format!("{}{}", retry_prompt.user, extra_msg),
+            config.temperature_generate,
+        ) {
+            Ok(retry) => {
+                let candidate = retry.content.trim().to_string();
+                if !candidate.is_empty() {
+                    text = candidate;
+                    similarity = max_similarity(&text, existing);
+                }
+            }
+            Err(err) => {
+                trace.push(format!(
+                    "branch {}: diversity retry failed ({}), keeping first attempt",
+                    existing.len() + 1,
+                    err
+                ));
+            }
+        }
+        trace.push(format!(
+            "branch {}: regenerated (similarity {:.2} -> {:.2})",
+            existing.len() + 1,
+            max_similarity(&reply.content, existing),
+            similarity
+        ));
+    }
+
+    let summary = summarize(&text);
+    Ok(Branch {
+        id: format!("b{}", existing.len() + 1),
+        persona: persona.id.to_string(),
+        persona_name: persona.name.to_string(),
+        text,
+        summary,
+        max_similarity: similarity,
+        regenerated,
+        prompt_tokens: reply.prompt_tokens,
+        completion_tokens: reply.completion_tokens,
+    })
 }
 
 /// Score every branch with the LLM judge, in parallel.
@@ -382,6 +417,20 @@ pub fn score_branches(
     llm: &dyn Llm,
     config: &PipelineConfig,
     branches: &[Branch],
+) -> Result<(Vec<Score>, bool), String> {
+    let budget = CallBudget::unlimited();
+    score_branches_with_budget(llm, config, branches, &budget)
+}
+
+/// The same judging, with a hard cap on the number of model calls it may
+/// make. When the cap is reached the remaining branches fall back to the
+/// deterministic heuristic and the run is marked degraded — a silent drop to
+/// a weaker scorer is exactly the kind of thing the tool must not hide.
+pub fn score_branches_with_budget(
+    llm: &dyn Llm,
+    config: &PipelineConfig,
+    branches: &[Branch],
+    budget: &CallBudget,
 ) -> Result<(Vec<Score>, bool), String> {
     let mut degraded = false;
     let mut scores: Vec<Score> = Vec::new();
@@ -392,6 +441,11 @@ pub fn score_branches(
             let prompt = prompts::judge_branch(&config.goal, &config.ask, &branch.text);
             let llm_ref: &dyn Llm = llm;
             handles.push(scope.spawn(move || {
+                if !budget.take() {
+                    return Err::<(usize, (&Branch, crate::llm::Reply)), String>(
+                        crate::llm::BUDGET_EXHAUSTED.to_string(),
+                    );
+                }
                 let reply = llm_ref.chat(&prompt.system, &prompt.user, config.temperature_judge)?;
                 Ok::<(usize, (&Branch, crate::llm::Reply)), String>((index, (branch, reply)))
             }));
@@ -468,7 +522,7 @@ pub fn score_branches(
 }
 
 /// Parse the judge's JSON reply into dimensions.
-fn parse_judge(content: &str) -> Option<(BTreeMap<String, f64>, String, String)> {
+pub fn parse_judge(content: &str) -> Option<(BTreeMap<String, f64>, String, String)> {
     let block = extract_json_object(content)?;
     let parsed = Json::parse(&block).ok()?;
     let mut dims: BTreeMap<String, f64> = BTreeMap::new();
@@ -498,7 +552,7 @@ fn parse_judge(content: &str) -> Option<(BTreeMap<String, f64>, String, String)>
 }
 
 /// Accept the 0-5 scale, a 0-1 scale, a percentage, or an out-of-range rating.
-fn normalize_dim(value: f64) -> f64 {
+pub fn normalize_dim(value: f64) -> f64 {
     if !value.is_finite() {
         return 0.0;
     }

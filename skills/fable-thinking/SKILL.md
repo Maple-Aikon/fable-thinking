@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # Fable Thinking
@@ -352,10 +352,22 @@ there are no key flags and no environment variables.
 
 ```bash
 goot solve --goal "<end-state>" --ask "<the request>" --branches 5 --keep 2
+goot graph --goal "<end-state>" --ask "<the request>" --depth 2 --beam 2  # deeper search
 goot score --candidate a.md --candidate b.md --goal "<end-state>"   # judge your own
 goot rank --scores scores.json --keep 2                             # prune, no model needed
 goot floor --ask "<the request>" --answer draft.md --strict          # no model needed
 ```
+
+**Two shapes of search.** `solve` is a star: N independent branches, judged,
+killed, pruned, merged. `graph` is a DAG: nodes are partial solutions, edges
+are operations (`GENERATE` a different route, `ENHANCE` the same route with
+its weakness repaired, `AGGREGATE` two routes merged into one node — the edge
+a tree cannot have), and the search walks it breadth-first with a beam. Use
+`solve` when one branch is probably right; use `graph` when the work has
+stages, when the first attempt is usually wrong, or when two routes have to
+be reconciled. `graph` costs roughly twice as much as `solve` and writes
+`graph.json`, `graph.dot` and `graph.md` next to the answer — the search
+itself stays in the binary.
 
 `goot rank` is the mechanical half with no model call at all: hand it a
 scores file — from `score --json`, or written by a judge that is not this

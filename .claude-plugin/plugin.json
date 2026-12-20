@@ -1,6 +1,6 @@
 {
   "name": "fable-thinking",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason with evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, and calibrated outcome-first delivery.",
   "author": {
     "name": "mrgoonie",

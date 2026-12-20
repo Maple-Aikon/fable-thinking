@@ -185,6 +185,139 @@ then what is still open."
     }
 }
 
+/// Prompt for a child node that takes a materially different route from its
+/// parent. Used by the Graph-of-Thought engine (GENERATE edge).
+pub fn expand_node(
+    goal: &str,
+    ask: &str,
+    parent_id: &str,
+    parent_text: &str,
+    parent_weakest: &str,
+    persona: &Persona,
+    siblings: &[(String, String)],
+) -> Prompt {
+    let mut sibling_block = String::new();
+    if !siblings.is_empty() {
+        sibling_block.push_str("SIBLING NODES ALREADY IN THIS LEVEL (do not restate them):\n");
+        for (id, summary) in siblings {
+            sibling_block.push_str(&format!("- [{}] {}\n", id, summary));
+        }
+        sibling_block.push('\n');
+    }
+    let weakness = if parent_weakest.trim().is_empty() {
+        "the judge did not name one — find the weakest step yourself".to_string()
+    } else {
+        parent_weakest.trim().to_string()
+    };
+
+    Prompt {
+        system: "You are a node inside a Graph-of-Thought search. You take ONE route through the \
+problem, and it must be materially different from the route your parent took and from the routes \
+your siblings took. You are not the final answer. You never dress a prior as an observation: mark \
+unverified things as ASSUMED. You do not write preambles and you do not summarise the request back."
+            .to_string(),
+        user: format!(
+            "{}{}{}{}\n{}\n{}\n{}\n\nWrite your node in this shape:\n\
+             1. MOVE — what you would actually do or conclude (2-4 sentences, concrete).\n\
+             2. MECHANISM — the causal chain, and the link most likely to break.\n\
+             3. EVIDENCE — what is observed vs assumed (mark each load-bearing claim).\n\
+             4. COST & RISK — time, reversibility, and what breaks if this is wrong.\n\
+             5. WEAKEST LINK — the single step you are least sure of.\n\n\
+             Length: 150-350 words. Plain prose, no headings, no meta-commentary.\n\n\
+             Do not repeat the parent's move. Take a materially different route: different \
+mechanism, different evidence, a different conclusion if the evidence leads there. In one line, say \
+what your route buys you that the parent's route does not.",
+            block("GOAL (end-state in the world, option-free)", goal),
+            block("REQUEST (as asked)", ask),
+            block(&format!("PARENT NODE {}", parent_id), parent_text),
+            block("THE PARENT'S WEAKEST LINK — do not inherit it", &weakness),
+            format!("YOUR ANGLE — {}: {}\n{}\n", persona.name, persona.brief, persona.angle),
+            sibling_block,
+            "YOUR NODE:"
+        ),
+    }
+}
+
+/// Prompt for a child node that keeps the parent's route and repairs the
+/// weakness the judge found in it. Used by the Graph-of-Thought engine
+/// (ENHANCE edge).
+pub fn enhance_node(
+    goal: &str,
+    ask: &str,
+    parent_id: &str,
+    parent_text: &str,
+    weakest: &str,
+    killer: &str,
+) -> Prompt {
+    let weakest = if weakest.trim().is_empty() {
+        "the judge did not name one — pick the weakest step yourself".to_string()
+    } else {
+        weakest.trim().to_string()
+    };
+    let killer = if killer.trim().is_empty() {
+        "none recorded".to_string()
+    } else {
+        killer.trim().to_string()
+    };
+
+    Prompt {
+        system: "You are a node inside a Graph-of-Thought search. You repair one existing node: you \
+keep its mechanism and its conclusion, and you fix the specific weakness it was judged to have. \
+You are not the final answer. You never dress a prior as an observation: mark unverified things as \
+ASSUMED. You do not write preambles and you do not summarise the request back."
+            .to_string(),
+        user: format!(
+            "{}{}{}{}{}{}\n\nWrite the repaired node in this shape:\n\
+             1. MOVE — what you would actually do or conclude (2-4 sentences, concrete).\n\
+             2. MECHANISM — the causal chain, and the link most likely to break.\n\
+             3. EVIDENCE — what is observed vs assumed (mark each load-bearing claim).\n\
+             4. COST & RISK — time, reversibility, and what breaks if this is wrong.\n\
+             5. WEAKEST LINK — the single step you are least sure of.\n\n\
+             Length: 150-350 words. Plain prose, no headings, no meta-commentary.\n\n\
+             Keep what the parent got right. Say in one line what you repaired and what it costs.",
+            block("GOAL (end-state in the world, option-free)", goal),
+            block("REQUEST (as asked)", ask),
+            block(&format!("PARENT NODE {}", parent_id), parent_text),
+            block("THE WEAKNESS YOU MUST REPAIR", &weakest),
+            block("THE OBJECTION THAT COULD KILL THE PARENT", &killer),
+            "YOUR REPAIRED NODE:"
+        ),
+    }
+}
+
+/// Prompt for an aggregation node: two (or more) parent nodes are merged into
+/// one. Used by the Graph-of-Thought engine (AGGREGATE edge) — the edge a
+/// tree cannot have, because the new node has more than one parent.
+pub fn aggregate_nodes(goal: &str, ask: &str, parents: &[(String, String)]) -> Prompt {
+    let mut list = String::new();
+    for (id, text) in parents {
+        list.push_str(&format!("--- {} ---\n{}\n\n", id, text));
+    }
+
+    Prompt {
+        system: "You are an aggregation node inside a Graph-of-Thought search. Two routes reached the \
+same goal state; you merge them into one line of reasoning that keeps what both got right and \
+resolves where they disagree. You are not the final answer. You never dress a prior as an \
+observation: mark unverified things as ASSUMED. You do not write preambles and you do not summarise \
+the request back."
+            .to_string(),
+        user: format!(
+            "{}{}{}\n\nMerge the parent nodes into ONE route:\n\
+             1. MOVE — the merged conclusion (2-4 sentences, concrete).\n\
+             2. MECHANISM — the causal chain the merged route relies on, and its weakest link.\n\
+             3. EVIDENCE — what is observed vs assumed (mark each load-bearing claim).\n\
+             4. COST & RISK — time, reversibility, and what breaks if this is wrong.\n\
+             5. WEAKEST LINK — the single step you are least sure of.\n\n\
+             Length: 150-350 words. Plain prose, no headings, no meta-commentary.\n\n\
+             Where the parents disagree, resolve it explicitly: say which parent wins on that point \
+and why. Never average two contradictions.",
+            block("GOAL (end-state in the world, option-free)", goal),
+            block("REQUEST (as asked)", ask),
+            block("PARENT NODES", &list)
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +385,54 @@ mod tests {
         );
         assert!(!p.user.contains("CAVEATS THAT MUST SURVIVE"));
         assert!(!p.user.contains("RED TEAM OBJECTION"));
+    }
+
+    #[test]
+    fn expand_prompt_carries_the_parent_and_its_weakness() {
+        let p = expand_node(
+            "g",
+            "q",
+            "n3",
+            "parent text",
+            "the latency claim was never measured",
+            &PERSONAS[0],
+            &[("n1".to_string(), "sibling summary".to_string())],
+        );
+        assert!(p.user.contains("n3"));
+        assert!(p.user.contains("parent text"));
+        assert!(p.user.contains("the latency claim was never measured"));
+        assert!(p.user.contains("sibling summary"));
+        assert!(p.user.to_lowercase().contains("different"));
+    }
+
+    #[test]
+    fn enhance_prompt_carries_the_killer() {
+        let p = enhance_node(
+            "g",
+            "q",
+            "n3",
+            "parent text",
+            "no rollback plan",
+            "the merge assumes the API is idempotent",
+        );
+        assert!(p.user.contains("n3"));
+        assert!(p.user.contains("no rollback plan"));
+        assert!(p.user.contains("the merge assumes the API is idempotent"));
+    }
+
+    #[test]
+    fn aggregate_prompt_lists_every_parent() {
+        let p = aggregate_nodes(
+            "g",
+            "q",
+            &[
+                ("n1".to_string(), "first".to_string()),
+                ("n4".to_string(), "second".to_string()),
+            ],
+        );
+        assert!(p.user.contains("n1"));
+        assert!(p.user.contains("n4"));
+        assert!(p.user.contains("first"));
+        assert!(p.user.contains("second"));
     }
 }

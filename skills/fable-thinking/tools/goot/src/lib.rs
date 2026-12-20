@@ -5,6 +5,7 @@ pub mod config;
 pub mod engine;
 pub mod judge;
 pub mod floor;
+pub mod graph;
 pub mod json;
 pub mod llm;
 pub mod prompts;

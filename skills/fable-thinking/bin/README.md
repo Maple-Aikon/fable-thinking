@@ -12,7 +12,15 @@ and needs only `curl` on `PATH` (for the HTTPS call to the model).
 ./bin/goot --help
 ./bin/goot selftest        # verify the install, no network needed
 ./bin/goot rank --scores scores.json --keep 2   # prune with no model call
+./bin/goot graph --goal "<end-state>" --depth 2  # search a graph of nodes
 ```
+
+Two shapes of search ship in the binary: `solve` fans out into independent
+branches and merges the survivors, while `graph` searches a DAG whose nodes
+are partial solutions and whose edges are `GENERATE`, `ENHANCE` and
+`AGGREGATE` operations — including the `AGGREGATE` edge, where one node has
+two parents. `graph` writes `graph.json`, `graph.dot` and `graph.md` next to
+the answer so the search can be inspected.
 
 Source, build script and full documentation live in `../tools/goot/`.
 For macOS or another architecture, rebuild from source there and replace this

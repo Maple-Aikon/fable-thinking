@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::config;
 use crate::engine::{self, Branch, Pipeline, PipelineConfig};
 use crate::floor;
+use crate::graph;
 use crate::json::Json;
 use crate::llm::{ClosureLlm, CurlLlm, Llm, Reply};
 use crate::rubric::{self, Score, ScoreSource};
@@ -17,6 +18,7 @@ pub fn usage() -> String {
 \n\
 USAGE\n\
   goot solve   --goal <text> [--ask <text>] [options]\n\
+  goot graph   --goal <text> [--ask <text>] [options]\n\
   goot score   --candidate <file> [--candidate <file> ...] --goal <text> [--judge <file>]\n\
   goot merge   --candidate <file> [--candidate <file> ...] --goal <text>\n\
   goot rank    --scores <file.json> [--keep <n>] [--killed <ids>]\n\
@@ -40,6 +42,23 @@ CORE OPTIONS\n\
   --temperature <f>        Sampling temperature for generation (default 0.85).\n\
   --judge-temperature <f>  Sampling temperature for the judge, attack and merge\n\
                              calls (default 0.2).\n\
+\n\
+SOLVE AND GRAPH\n\
+  solve fans out into branches, judges them, kills the weak ones and merges\n\
+  the survivors. graph searches a Graph-of-Thought instead: nodes are partial\n\
+  solutions, edges are operations (GENERATE, ENHANCE, AGGREGATE) and a node\n\
+  can have more than one parent. The search is breadth-first with a beam.\n\
+  'goot solve --strategy graph' runs the same search.\n\
+\n\
+GRAPH OPTIONS (goot graph)\n\
+  --depth <n>              Levels to search (default 2; 1 = plain fan-out).\n\
+  --roots <n>              Root nodes generated at level 0 (default 4).\n\
+  --beam <n>               Nodes that survive per level and get expanded (default 2).\n\
+  --expand <n>             Children per surviving node (default 2).\n\
+  --aggregate              Create AGGREGATE nodes - a node with two parents (default).\n\
+  --no-aggregate           Never merge two parents into one node.\n\
+  --max-calls <n>          Hard cap on model calls (default 32).\n\
+  --strategy <name>        solve: 'fanout' (default) or 'graph'.\n\
 \n\
 CONFIG\n\
   The API key, the base URL and the model live in one file, next to the binary:\n\
@@ -101,6 +120,15 @@ struct Options {
     judge_file: Option<String>,
     /// A flag that used to exist and now points at the config file instead.
     removed_flag: Option<String>,
+    /// Graph-of-Thought knobs.
+    depth: Option<usize>,
+    beam: Option<usize>,
+    expand: Option<usize>,
+    roots: Option<usize>,
+    aggregate: bool,
+    max_calls: Option<usize>,
+    /// "fanout" (the default) or "graph" (the Graph-of-Thought search).
+    strategy: String,
 }
 
 impl Default for Options {
@@ -126,6 +154,13 @@ impl Default for Options {
             strict: false,
             judge_file: None,
             removed_flag: None,
+            depth: None,
+            beam: None,
+            expand: None,
+            roots: None,
+            aggregate: true,
+            max_calls: None,
+            strategy: "fanout".to_string(),
         }
     }
 }
@@ -181,6 +216,7 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
 
     match command.as_str() {
         "solve" => cmd_solve(&options, &config, &config_path),
+        "graph" => cmd_graph(&options, &config, &config_path),
         "score" => cmd_score(&options, &config, &config_path),
         "merge" => cmd_merge(&options, &config, &config_path),
         "rank" => cmd_rank(&options),
@@ -316,6 +352,38 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                 }
             }
             "--no-llm" | "--offline" => options.no_llm = true,
+            "--depth" => {
+                if let Some(v) = take_value("--depth", &mut index) {
+                    options.depth = v.parse().ok();
+                }
+            }
+            "--beam" => {
+                if let Some(v) = take_value("--beam", &mut index) {
+                    options.beam = v.parse().ok();
+                }
+            }
+            "--expand" => {
+                if let Some(v) = take_value("--expand", &mut index) {
+                    options.expand = v.parse().ok();
+                }
+            }
+            "--roots" => {
+                if let Some(v) = take_value("--roots", &mut index) {
+                    options.roots = v.parse().ok();
+                }
+            }
+            "--aggregate" => options.aggregate = true,
+            "--no-aggregate" => options.aggregate = false,
+            "--max-calls" => {
+                if let Some(v) = take_value("--max-calls", &mut index) {
+                    options.max_calls = v.parse().ok();
+                }
+            }
+            "--strategy" => {
+                if let Some(v) = take_value("--strategy", &mut index) {
+                    options.strategy = v.trim().to_lowercase();
+                }
+            }
             "--json" => options.json = true,
             "--out" => {
                 if let Some(v) = take_value("--out", &mut index) {
@@ -374,6 +442,17 @@ fn cmd_solve(options: &Options, settings: &config::Config, settings_path: &Path)
         eprintln!("goot solve: --goal is required (the end-state, option-free)");
         return 2;
     }
+    match options.strategy.as_str() {
+        "fanout" => {}
+        "graph" | "got" => return cmd_graph(options, settings, settings_path),
+        other => {
+            eprintln!(
+                "goot solve: unknown strategy '{}' — use \"fanout\" (default) or \"graph\"",
+                other
+            );
+            return 2;
+        }
+    }
     let client = match build_llm(options, settings) {
         Some(client) => client,
         None => {
@@ -405,6 +484,147 @@ fn cmd_solve(options: &Options, settings: &config::Config, settings_path: &Path)
         return 3;
     }
     0
+}
+
+// ---------------------------------------------------------------- graph ----
+
+/// The Graph-of-Thought knobs, with the defaults the search runs on.
+fn graph_config(options: &Options) -> graph::GraphConfig {
+    let defaults = graph::GraphConfig::default();
+    graph::GraphConfig {
+        goal: options.goal.clone().unwrap_or_default(),
+        ask: options
+            .ask
+            .clone()
+            .or_else(|| options.goal.clone())
+            .unwrap_or_default(),
+        depth: options.depth.unwrap_or(defaults.depth).max(1),
+        roots: options.roots.unwrap_or(defaults.roots).max(1),
+        beam: options.beam.unwrap_or(defaults.beam).max(1),
+        expand: options.expand.unwrap_or(defaults.expand).max(1),
+        keep: options.keep.max(1),
+        aggregate: options.aggregate,
+        max_calls: options.max_calls.unwrap_or(defaults.max_calls).max(1),
+        temperature_generate: options.temperature.unwrap_or(defaults.temperature_generate),
+        temperature_judge: options.judge_temperature.unwrap_or(defaults.temperature_judge),
+        diversity_threshold: options.diversity.unwrap_or(defaults.diversity_threshold),
+    }
+}
+
+fn cmd_graph(options: &Options, settings: &config::Config, settings_path: &Path) -> i32 {
+    if options.goal.is_none() {
+        eprintln!("goot graph: --goal is required (the end-state, option-free)");
+        return 2;
+    }
+    let client = match build_llm(options, settings) {
+        Some(client) => client,
+        None => {
+            eprintln!(
+                "goot graph: needs a model — set \"api_key\" in {} (or drop --no-llm).\n\
+                 Every node of the graph is written and judged by the model: there is no offline \
+version of this search.",
+                settings_path.display()
+            );
+            return 2;
+        }
+    };
+
+    let config = graph_config(options);
+    let run = match graph::search(&client, config) {
+        Ok(run) => run,
+        Err(err) => {
+            eprintln!("goot graph: the search failed ({}); nothing was produced", err);
+            return 1;
+        }
+    };
+
+    emit_graph(&run, options);
+    if run.degraded && !options.allow_degraded {
+        eprintln!(
+            "goot graph: degraded — some stage fell back to a weaker path. Pass --allow-degraded to accept the result anyway."
+        );
+        return 3;
+    }
+    0
+}
+
+fn emit_graph(run: &graph::GraphRun, options: &Options) {
+    if options.json {
+        println!("{}", run.to_json().to_json_string());
+    } else {
+        println!("{}", run.answer);
+        eprintln!();
+        eprintln!("--- goot graph ---");
+        for line in &run.trace {
+            eprintln!("  {}", line);
+        }
+        eprintln!(
+            "  nodes: {} · edges: {} · merge nodes: {} · final: {} · model: {}{}",
+            run.graph.nodes.len(),
+            run.graph.edges.len(),
+            run.graph.merge_nodes().len(),
+            run.final_ids.join(", "),
+            run.llm_label,
+            if run.degraded { " · DEGRADED" } else { "" }
+        );
+        eprintln!(
+            "  calls: {} · tokens: {} prompt + {} completion = {} total",
+            run.calls,
+            run.prompt_tokens,
+            run.completion_tokens,
+            run.prompt_tokens + run.completion_tokens
+        );
+        if let Some(report) = &run.floor {
+            eprintln!("  {}", report);
+        }
+    }
+
+    if let Some(dir) = &options.out {
+        if let Err(err) = write_graph_artifacts(run, dir) {
+            eprintln!("goot: cannot write artifacts to {}: {}", dir, err);
+        }
+    }
+}
+
+fn write_graph_artifacts(run: &graph::GraphRun, dir: &str) -> Result<(), String> {
+    let base = PathBuf::from(dir);
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+
+    fs::write(base.join("answer.md"), &run.answer).map_err(|e| e.to_string())?;
+    fs::write(
+        base.join("graph.json"),
+        run.graph.to_json().to_json_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(base.join("graph.dot"), run.graph.to_dot()).map_err(|e| e.to_string())?;
+    fs::write(base.join("graph.md"), run.graph.to_markdown()).map_err(|e| e.to_string())?;
+    fs::write(base.join("run.json"), run.to_json().to_json_string()).map_err(|e| e.to_string())?;
+
+    let mut trace = String::new();
+    trace.push_str("# goot graph trace\n\n");
+    for line in &run.trace {
+        trace.push_str(&format!("- {}\n", line));
+    }
+    trace.push_str(&format!(
+        "\n- model: {}\n- degraded: {}\n- calls: {}\n- nodes: {}\n- edges: {}\n- merge nodes: {}\n- final: {}\n- tokens: {} prompt + {} completion = {} total\n",
+        run.llm_label,
+        run.degraded,
+        run.calls,
+        run.graph.nodes.len(),
+        run.graph.edges.len(),
+        run.graph.merge_nodes().len(),
+        run.final_ids.join(", "),
+        run.prompt_tokens,
+        run.completion_tokens,
+        run.prompt_tokens + run.completion_tokens
+    ));
+    if let Some(report) = &run.floor {
+        trace.push_str("\n");
+        trace.push_str(&report.to_markdown());
+    }
+    fs::write(base.join("trace.md"), trace).map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 // ---------------------------------------------------------------- score ----
@@ -1095,6 +1315,64 @@ fn cmd_selftest(_options: &Options) -> i32 {
         created && readable,
     );
     let _ = std::fs::remove_dir_all(&dir);
+
+    // --- phase 6: the Graph-of-Thought search -----------------------------
+    // The fan-out is one level. The graph search is a DAG: nodes, edges, and
+    // at least one node with two parents — the merge a tree cannot do.
+    let graph_fake = selftest_llm(Arc::new(Mutex::new(Vec::new())));
+    let graph_config = crate::graph::GraphConfig {
+        goal: "the API stops returning 500 after the deploy".to_string(),
+        ask: "Why does the API return 500 after the deploy, within 5 minutes of the rollout?"
+            .to_string(),
+        depth: 2,
+        roots: 4,
+        beam: 2,
+        expand: 2,
+        keep: 1,
+        aggregate: true,
+        max_calls: 64,
+        ..crate::graph::GraphConfig::default()
+    };
+    match crate::graph::search(&graph_fake, graph_config) {
+        Ok(run) => {
+            check(
+                &mut failures,
+                "the graph search grew a graph",
+                run.graph.nodes.len() > 4 && !run.graph.edges.is_empty(),
+            );
+            check(
+                &mut failures,
+                "the graph has a node with two parents",
+                !run.graph.merge_nodes().is_empty()
+                    && run
+                        .graph
+                        .merge_nodes()
+                        .iter()
+                        .all(|node| node.parents.len() >= 2),
+            );
+            check(
+                &mut failures,
+                "every graph node carries a value",
+                run.graph.nodes.iter().all(|node| node.score.is_some()),
+            );
+            check(
+                &mut failures,
+                "the graph run kept exactly --keep nodes",
+                run.final_ids.len() == 1,
+            );
+            check(
+                &mut failures,
+                "the graph produced an answer",
+                run.answer.contains("MERGED"),
+            );
+            check(&mut failures, "the graph run was not degraded", !run.degraded);
+        }
+        Err(err) => check(
+            &mut failures,
+            &format!("the graph search failed: {}", err),
+            false,
+        ),
+    }
 
     if failures.is_empty() {
         println!("goot selftest: PASS (all checks green)");

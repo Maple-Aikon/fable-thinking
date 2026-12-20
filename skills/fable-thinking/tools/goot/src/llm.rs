@@ -5,11 +5,67 @@
 //! dependencies, builds offline with a bare `rustc`, and TLS/proxy handling
 //! stays with a tool every POSIX box already ships.
 
+use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::json::Json;
+
+/// Raised when the caller asked for an LLM but none is configured.
+pub const NO_LLM: &str = "no LLM configured";
+
+/// Raised when a run asks for more model calls than its budget allows.
+pub const BUDGET_EXHAUSTED: &str = "call budget exhausted";
+
+/// A hard cap on the number of model calls one run may make.
+///
+/// The Graph-of-Thought search expands level by level, and every level costs
+/// a generation call per child plus a judging call per child. Without a cap
+/// a deep search turns into an unbounded bill; with one, the search stops at
+/// a known price instead of an unknown one.
+pub struct CallBudget {
+    used: AtomicUsize,
+    max: usize,
+}
+
+impl CallBudget {
+    pub fn new(max: usize) -> Self {
+        CallBudget {
+            used: AtomicUsize::new(0),
+            max,
+        }
+    }
+
+    /// A budget that never runs out — used by the single-level fan-out.
+    pub fn unlimited() -> Self {
+        CallBudget::new(usize::MAX)
+    }
+
+    /// Take one call from the budget. `false` means: stop asking the model.
+    pub fn take(&self) -> bool {
+        self.used.fetch_add(1, Ordering::SeqCst) < self.max
+    }
+
+    pub fn used(&self) -> usize {
+        self.used.load(Ordering::SeqCst)
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.max.saturating_sub(self.used())
+    }
+
+    pub fn is_spent(&self) -> bool {
+        self.remaining() == 0
+    }
+}
+
+impl fmt::Debug for CallBudget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CallBudget {{ used: {}, max: {} }}", self.used(), self.max)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Reply {
@@ -25,9 +81,6 @@ pub trait Llm: Send + Sync {
         "llm".to_string()
     }
 }
-
-/// Raised when the caller asked for an LLM but none is configured.
-pub const NO_LLM: &str = "no LLM configured";
 
 #[derive(Debug, Clone)]
 pub struct CurlLlm {

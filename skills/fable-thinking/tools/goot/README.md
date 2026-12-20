@@ -17,6 +17,7 @@ The point of running it as a binary rather than as prose in the agent's head:
 
 ```
 goot solve --goal "<end-state>" [--ask "<the request>"] [--branches 5] [--keep 2]
+goot graph --goal "<end-state>" [--ask "<the request>"] [--depth 2] [--beam 2]
 goot score --candidate answer1.md --candidate answer2.md --goal "<end-state>"
 goot merge --candidate answer1.md --candidate answer2.md --goal "<end-state>"
 goot rank  --scores scores.json [--keep 2] [--killed b3,b4]   # no model call
@@ -26,6 +27,34 @@ goot selftest        # verifies the install without touching the network
 ```
 
 Run `goot --help` for the full option list.
+
+## Two shapes of search
+
+| | `goot solve` | `goot graph` |
+|---|---|---|
+| Shape | a star: N independent branches | a DAG: nodes, edges, levels |
+| Edges | none | `GENERATE`, `ENHANCE`, `AGGREGATE` |
+| A node with two parents | impossible | the `AGGREGATE` edge |
+| Depth | 1 | `--depth` (default 2) |
+| Cost | ~12 model calls | ~25 model calls at depth 2 |
+| Artifacts | `answer.md`, `scores.json`, `pipeline.json`, `trace.md` | the same plus `graph.json`, `graph.dot`, `graph.md` |
+
+`graph` is the search you want when the work has stages, when the first route
+is usually wrong, or when two routes have to be reconciled. Its nodes are
+partial solutions; the red team's kill applies to a node *and everything
+below it*, because a child of a killed parent inherits the flaw.
+
+```bash
+goot graph --goal "<the end-state>" --ask "<the request>" \
+           --depth 2 --roots 4 --beam 2 --expand 2 --keep 2 --out /tmp/graph
+```
+
+`--out DIR` writes `graph.json` (nodes, edges, levels, scores, kills),
+`graph.dot` (Graphviz source), `graph.md` (a readable outline) and
+`run.json`. `--max-calls` caps the model calls; the search stops at the cap
+and reports it. A failed model call anywhere marks the run degraded
+(exit 3) — a graph with a missing merge edge is weaker evidence than one
+with it.
 
 ## Exit codes
 
@@ -143,6 +172,7 @@ dependencies, so this needs no network access.
 | `src/prompts.rs` | branch / judge / red-team / merge prompts |
 | `src/rubric.rs` | scoring dimensions, weights, branch personas, heuristic scorer |
 | `src/engine.rs` | the GoO pipeline: generate → score → attack → prune → merge |
+| `src/graph.rs` | the Graph-of-Thought search: nodes, edges, BFS with a beam, aggregates |
 | `src/config.rs` | the config file next to the binary: api key, base URL, model |
 | `src/judge.rs` | judge files: scores produced outside this binary |
 | `src/rank.rs` | offline ranking: parse a scores file, normalize, prune to top-K |
@@ -152,6 +182,6 @@ dependencies, so this needs no network access.
 ## Tests
 
 ```bash
-cargo test        # 71 tests: parser, rubric, prompts, engine, rank, judge, config, CLI
+cargo test        # 89 tests: parser, rubric, prompts, engine, graph, rank, judge, config, CLI
 cargo run -- selftest   # end-to-end run against a built-in fake model
 ```
