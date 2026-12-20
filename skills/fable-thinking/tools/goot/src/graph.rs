@@ -394,6 +394,7 @@ pub fn search(llm: &dyn Llm, config: GraphConfig) -> Result<GraphRun, String> {
         temperature_generate: config.temperature_generate,
         temperature_judge: config.temperature_judge,
         use_llm: true,
+        candidates: Vec::new(),
     };
 
     // ---- level 0: the roots ---------------------------------------------

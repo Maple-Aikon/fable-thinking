@@ -118,11 +118,38 @@ the tool deletes again after the request.
 The model-backed commands (`solve`, `score`, `merge`) read the config file
 next to the binary. If `api_key` is empty — or if a model call fails — the
 tool **falls back to the offline path**: `score` and `merge` use the
-deterministic heuristic scorer, `solve` reports that it needs a model.
+deterministic heuristic scorer.
+
+`solve` offline scores the branches the caller already has: pass them with
+`--candidate` (repeatable) and the tool scores them with the heuristic,
+prunes them to `--keep`, and returns the best survivor unmerged. A fan-out
+still needs a model — with `--no-llm` and no candidates the command explains
+both ways forward instead of inventing a branch. The trace names each step
+("no fan-out: there is no model", "no judge was consulted", "the red team
+needs a model").
 
 Scores produced that way are labelled `HEURISTIC`, never `LLM_JUDGE`, and the
 run exits `3` (degraded) unless `--allow-degraded` is passed. `--no-llm`
 forces the offline path even when a key is configured.
+
+## The shape of a run, read back
+
+Every `graph` run reports the shape of the search it took, and that report
+travels with the artifacts: `run.json` carries it as a `shape` object, and
+`shape.json` holds the same object on its own. Ask about a run that already
+happened:
+
+```bash
+goot shape --from out/run.json      # the run's own report, intent included
+goot shape --from out/               # the directory's run.json
+goot shape --from out/graph.json     # rebuilt from the graph alone
+goot shape --from out/shape.json --json
+```
+
+An artifact that carries the shape answers with it verbatim — the verdict read
+back is the verdict that was made. One that does not carry it (an older
+`graph.json`, a `pipeline.json` from a fan-out) is rebuilt from what it does
+carry, and a rebuild without an intent refuses to call the result a collapse.
 
 ## Judging from outside
 
@@ -190,6 +217,6 @@ dependencies, so this needs no network access.
 ## Tests
 
 ```bash
-cargo test        # 100 tests: parser, rubric, prompts, engine, graph, shape, rank, judge, config, CLI
+cargo test        # 111 tests: parser, rubric, prompts, engine, graph, shape, rank, judge, config, CLI
 cargo run -- selftest   # end-to-end run against a built-in fake model
 ```

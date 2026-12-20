@@ -504,3 +504,142 @@ fn the_removed_shape_flag_points_at_the_new_behaviour() {
     );
     assert_eq!(code, 2, "a flag that no longer exists is a usage error");
 }
+
+#[test]
+fn solve_offline_without_candidates_is_a_usage_error() {
+    // A fan-out needs a model. Offline with no branches there is nothing to
+    // do, and the command has to say that instead of inventing an answer.
+    let code = run(
+        vec![
+            "solve".to_string(),
+            "--goal".to_string(),
+            "the report is written".to_string(),
+            "--no-llm".to_string(),
+        ],
+        &ready_config("solve-offline-empty-cfg"),
+    );
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn solve_offline_scores_the_branches_the_caller_brings() {
+    let dir = temp_dir("solve-offline");
+    let first = dir.join("a.md");
+    let second = dir.join("b.md");
+    fs::write(
+        &first,
+        "Restart the connection pool: the deploy drops the in-flight requests.",
+    )
+    .unwrap();
+    fs::write(
+        &second,
+        "The disk filled up, so the service stopped writing its logs.",
+    )
+    .unwrap();
+
+    let args = vec![
+        "solve".to_string(),
+        "--goal".to_string(),
+        "the service keeps serving".to_string(),
+        "--candidate".to_string(),
+        first.to_str().unwrap().to_string(),
+        "--candidate".to_string(),
+        second.to_str().unwrap().to_string(),
+        "--no-llm".to_string(),
+    ];
+    assert_eq!(
+        run(args.clone(), &ready_config("solve-offline-cfg")),
+        3,
+        "a run with no judge is degraded evidence, not a clean success"
+    );
+    let mut accepted = args;
+    accepted.push("--allow-degraded".to_string());
+    assert_eq!(run(accepted, &ready_config("solve-offline-cfg2")), 0);
+}
+
+#[test]
+fn shape_is_read_back_from_an_artifact() {
+    let dir = temp_dir("shape-from");
+    let run_path = dir.join("run.json");
+    fs::write(
+        &run_path,
+        r#"{"shape":{"kind":"dag","source":"graph","intent":{"depth":2,"aggregate":true},
+            "levels":2,"width":[2,1],"nodes":3,"edges":2,
+            "ops":{"GENERATE":0,"ENHANCE":0,"AGGREGATE":2},"merge_nodes":1,"killed":0,
+            "final":["n3"],"verdict":"a real DAG","calls":7,
+            "prompt_tokens":100,"completion_tokens":20}}"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "shape".to_string(),
+            "--from".to_string(),
+            run_path.to_str().unwrap().to_string(),
+        ],
+        &ready_config("shape-from-cfg"),
+    );
+    assert_eq!(code, 0, "a recorded shape must be readable");
+}
+
+#[test]
+fn shape_reads_a_directory_of_artifacts() {
+    let dir = temp_dir("shape-dir");
+    fs::write(
+        dir.join("run.json"),
+        r#"{"shape":{"kind":"star","source":"graph","intent":{"depth":2,"aggregate":true},
+            "levels":2,"width":[2,1],"nodes":3,"edges":2,
+            "ops":{"GENERATE":2,"ENHANCE":0,"AGGREGATE":0},"merge_nodes":0,"killed":0,
+            "final":["n3"],"verdict":"collapsed to a STAR","calls":4,
+            "prompt_tokens":10,"completion_tokens":2}}"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "shape".to_string(),
+            "--from".to_string(),
+            dir.to_str().unwrap().to_string(),
+        ],
+        &ready_config("shape-dir-cfg"),
+    );
+    assert_eq!(code, 0, "a directory of artifacts must be readable");
+}
+
+#[test]
+fn shape_without_a_source_is_an_error() {
+    let dir = temp_dir("shape-missing");
+    let run_path = dir.join("run.json");
+    fs::write(&run_path, r#"{"nonsense":true}"#).unwrap();
+
+    let code = run(
+        vec![
+            "shape".to_string(),
+            "--from".to_string(),
+            run_path.to_str().unwrap().to_string(),
+        ],
+        &ready_config("shape-missing-cfg"),
+    );
+    assert_eq!(code, 2, "a document with no shape must not invent one");
+}
+
+#[test]
+fn shape_without_a_file_is_a_usage_error() {
+    assert_eq!(
+        run(vec!["shape".to_string()], &ready_config("shape-nofile-cfg")),
+        2
+    );
+}
+
+#[test]
+fn shape_of_a_missing_file_is_an_error() {
+    let code = run(
+        vec![
+            "shape".to_string(),
+            "--from".to_string(),
+            "/nonexistent/goot/run.json".to_string(),
+        ],
+        &ready_config("shape-nofile2-cfg"),
+    );
+    assert_eq!(code, 2);
+}

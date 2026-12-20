@@ -50,6 +50,12 @@ pub struct PipelineConfig {
     pub temperature_judge: f64,
     /// When false, the tool runs fully offline (heuristic scoring, no fan-out).
     pub use_llm: bool,
+    /// The branches the caller already has.
+    ///
+    /// Offline there is no model to fan out with, so these are the branches
+    /// the run scores, prunes and returns. Empty means there is nothing to
+    /// work on — the tool says so rather than inventing an answer.
+    pub candidates: Vec<String>,
 }
 
 impl Default for PipelineConfig {
@@ -63,6 +69,7 @@ impl Default for PipelineConfig {
             temperature_generate: 0.85,
             temperature_judge: 0.2,
             use_llm: true,
+            candidates: Vec::new(),
         }
     }
 }
@@ -268,23 +275,112 @@ pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, St
         });
     }
 
-    // ---- offline mode: score whatever candidates were supplied -------------
-    let answer = String::new();
+    // ---- offline mode: score the branches the caller already has ---------
+    // Without a model there is no fan-out: the branches are the ones the
+    // caller brought. They are scored with the deterministic heuristic,
+    // pruned, and the best survivor comes back unmerged. The tool never
+    // pretends a judge spoke, and never invents a branch to have something
+    // to report.
+    if config.candidates.is_empty() {
+        trace.push(
+            "offline mode: no branches were supplied, so there is nothing to fan out".to_string(),
+        );
+        let floor_report = floor::check(&config.ask, "");
+        return Ok(Pipeline {
+            config,
+            branches,
+            scores,
+            attack: None,
+            kept_ids: Vec::new(),
+            answer: String::new(),
+            floor: Some(floor_report),
+            trace,
+            degraded: true,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            llm_label: "none".to_string(),
+        });
+    }
+
+    for (index, text) in config.candidates.iter().enumerate() {
+        branches.push(Branch {
+            id: format!("b{}", index + 1),
+            persona: "supplied".to_string(),
+            persona_name: "supplied branch".to_string(),
+            text: text.clone(),
+            summary: truncate_words(text, 45),
+            max_similarity: 0.0,
+            regenerated: false,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+        });
+    }
+    trace.push(format!(
+        "generate: {} branch(es) supplied by the caller (no fan-out: there is no model)",
+        branches.len()
+    ));
+    scores = heuristic_scores(&config, &branches);
+    trace.push("score: heuristic only — no judge was consulted".to_string());
+    let kept_ids = prune(&scores, &[], config.keep);
+    trace.push(format!("prune: kept {} of {}", kept_ids.len(), branches.len()));
+    trace.push("attack: skipped — the red team needs a model".to_string());
+    let answer = match kept_ids
+        .first()
+        .and_then(|id| branches.iter().find(|b| &b.id == id))
+    {
+        Some(branch) => {
+            trace.push("merge: offline — the best kept branch is returned unmerged".to_string());
+            branch.text.trim().to_string()
+        }
+        None => {
+            trace.push("merge: offline — nothing survived pruning".to_string());
+            String::new()
+        }
+    };
     let floor_report = floor::check(&config.ask, &answer);
     Ok(Pipeline {
         config,
         branches,
         scores,
         attack: None,
-        kept_ids: Vec::new(),
+        kept_ids,
         answer,
         floor: Some(floor_report),
-        trace: vec!["offline mode: no LLM calls were made".to_string()],
+        trace,
         degraded: true,
         prompt_tokens: 0,
         completion_tokens: 0,
         llm_label: "none".to_string(),
     })
+}
+
+/// Score branches without a model: the deterministic heuristic, and nothing
+/// else. The rows it produces are not judgements, and every caller that
+/// uses it has to say so.
+pub fn heuristic_scores(config: &PipelineConfig, branches: &[Branch]) -> Vec<Score> {
+    let mut scores: Vec<Score> = branches
+        .iter()
+        .enumerate()
+        .map(|(index, branch)| {
+            let others: Vec<String> = branches
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != index)
+                .map(|(_, b)| b.text.clone())
+                .collect();
+            let dims = rubric::heuristic_dims(&branch.text, &config.ask, &others);
+            Score {
+                branch_id: branch.id.clone(),
+                total: rubric::total_from(&dims),
+                dims,
+                weakest_link: "heuristic score — no judge was consulted".to_string(),
+                killer: String::new(),
+                source: ScoreSource::Heuristic,
+            }
+        })
+        .collect();
+    scores.sort_by(|a, b| b.total.partial_cmp(&a.total).unwrap_or(std::cmp::Ordering::Equal));
+    scores
 }
 
 /// Generate `config.branches` branches, each from a different angle, and

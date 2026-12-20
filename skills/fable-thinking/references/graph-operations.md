@@ -271,10 +271,35 @@ do — because a star is not always a failure:
 | `STAR`, `--depth 1` | *a plain fan-out by request — you asked for depth 1, so a star is what you bought* | nothing; that is the design of `--depth 1` |
 | `STAR`, `--no-aggregate` | *a tree, not a DAG — you turned merging off, so no merge edge could appear* | nothing; merging was off on purpose |
 | `STAR`, depth ≥ 2 and merging on | *collapsed to a STAR — the merge never fired* | widen `--beam`, add `--roots`, go deeper — or accept that this question only ever needed `solve` |
+| `STAR`, intent not recorded | *no merge edge was produced — and this artifact does not record what the run was asked for, so it cannot be called a collapse on its own* | find the run's own report; do not label it a collapse on a guess |
 
-Only the last row is a warning: the DAG's price bought a fan-out. With
+Only the fourth row is a warning: the DAG's price bought a fan-out. With
 `--json` the same report arrives as a `shape` object inside the result
 document — always, for a `graph` run.
+
+**Asking about a run that already happened.** The shape travels with the
+artifacts, so the question can be asked again later:
+
+```bash
+goot shape --from out/run.json      # the run's own report, intent included
+goot shape --from out/               # the directory's run.json
+goot shape --from out/graph.json     # rebuilt from the graph alone
+goot shape --from out/shape.json --json
+```
+
+An artifact that carries the shape answers with it verbatim: the verdict read
+back is the verdict that was made. An artifact that does not carry one is
+rebuilt from what it does carry — and because the rebuild has no intent, its
+verdict refuses to call the result a collapse. That is the difference between
+reading a record and guessing at one.
+
+**Without a model.** A fan-out needs a model to generate the branches. The
+scoring and selection half does not: `goot solve --no-llm --candidate a.md
+--candidate b.md` scores the branches you already have with the deterministic
+heuristic, prunes them to `--keep`, and returns the best survivor unmerged.
+The trace says each of those things out loud, the run is `degraded` by
+construction (exit `3` unless `--allow-degraded`), and the scores are labelled
+`HEURISTIC` — they are structural estimates, not judgements.
 
 **Honest limits.** The red team's kill applies to a node *and everything
 below it* — a child of a killed parent inherits the flaw. An `AGGREGATE` node

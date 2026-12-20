@@ -24,6 +24,7 @@ USAGE\n\
   goot merge   --candidate <file> [--candidate <file> ...] --goal <text>\n\
   goot rank    --scores <file.json> [--keep <n>] [--killed <ids>]\n\
   goot floor   --ask <text> (--answer <file> | --answer-text <text>)\n\
+  goot shape   --from <file|dir>\n\
   goot rubric\n\
   goot selftest\n\
 \n\
@@ -37,6 +38,7 @@ CORE OPTIONS\n\
   --scores <file>          A scores file for rank: JSON from 'score --json', or hand-written.\n\
   --killed <ids>           Comma-separated branch ids the red team killed (rank).\n\
   --recompute              rank: recompute totals from the dimensions in the file.\n\
+  --from <file|dir>        shape: the artifact to read the shape back from.\n\
   --allow-degraded         Accept a degraded result (exit 0 instead of 3).\n\
   --answer <file>          Answer file for the floor check.\n\
   --answer-text <text>     Inline answer for the floor check.\n\
@@ -71,6 +73,13 @@ THE SHAPE OF A RUN\n\
   of the run. 'goot solve' has no shape to report - a fan-out is one level\n\
   with no edges by definition, and the trace already says so.\n\
 \n\
+  The shape travels with the artifacts, so a later session can ask about a run\n\
+  that already happened: 'goot shape --from out/run.json' reads it back and\n\
+  prints the same report, intent included. Point it at a directory and it\n\
+  reads that directory's run.json. An older artifact without a recorded\n\
+  intent is rebuilt from what it does carry, and the rebuilt verdict says so\n\
+  instead of calling the result a collapse.\n\
+\n\
 CONFIG\n\
   The API key, the base URL and the model live in one file, next to the binary:\n\
     <directory of goot>/goot-config.json\n\
@@ -86,6 +95,10 @@ JUDGE OPTIONS\n\
 MODEL OPTIONS\n\
   --timeout <secs>         Per-request timeout (default 120).\n\
   --no-llm                 Offline: no model calls, heuristic scoring only.\n\
+                             For 'solve' the branches you already have are\n\
+                             scored (--candidate), pruned, and the best one\n\
+                             comes back unmerged - no fan-out is possible\n\
+                             without a model, and the run says so.\n\
 \n\
 OUTPUT OPTIONS\n\
   --json                   Machine-readable JSON on stdout.\n\
@@ -140,6 +153,8 @@ struct Options {
     max_calls: Option<usize>,
     /// "fanout" (the default) or "graph" (the Graph-of-Thought search).
     strategy: String,
+    /// The artifact a shape is read back from: `goot shape --from <file>`.
+    from_file: Option<String>,
     /// The shape report is not a flag any more: `goot graph` always reports
     /// the shape of the search it ran. The old flag is caught here so the
     /// user gets a pointer instead of "unknown option".
@@ -176,6 +191,7 @@ impl Default for Options {
             aggregate: true,
             max_calls: None,
             strategy: "fanout".to_string(),
+            from_file: None,
             removed_shape_flag: false,
         }
     }
@@ -245,6 +261,7 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
         "merge" => cmd_merge(&options, &config, &config_path),
         "rank" => cmd_rank(&options),
         "floor" => cmd_floor(&options),
+        "shape" => cmd_shape(&options),
         "rubric" => cmd_rubric(&options),
         "selftest" => cmd_selftest(&options),
         "version" => {
@@ -409,6 +426,11 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                 }
             }
             "--explain-shape" => options.removed_shape_flag = true,
+            "--from" => {
+                if let Some(v) = take_value("--from", &mut index) {
+                    options.from_file = Some(v);
+                }
+            }
             "--json" => options.json = true,
             "--out" => {
                 if let Some(v) = take_value("--out", &mut index) {
@@ -457,6 +479,7 @@ fn base_config(options: &Options) -> PipelineConfig {
         temperature_generate: options.temperature.unwrap_or(0.85),
         temperature_judge: options.judge_temperature.unwrap_or(0.2),
         use_llm: !options.no_llm,
+        candidates: Vec::new(),
     }
 }
 
@@ -481,6 +504,10 @@ fn cmd_solve(options: &Options, settings: &config::Config, settings_path: &Path)
     let client = match build_llm(options, settings) {
         Some(client) => client,
         None => {
+            // Offline is not a dead end: the caller may bring the branches.
+            if options.no_llm {
+                return cmd_solve_offline(options);
+            }
             eprintln!(
                 "goot solve: needs a model — set \"api_key\" in {} (or drop --no-llm).\n\
                  Without one there are no branches to fan out: `goot rank`, `goot floor` and `goot rubric` need no key.",
@@ -505,6 +532,54 @@ fn cmd_solve(options: &Options, settings: &config::Config, settings_path: &Path)
     if pipeline.degraded && !options.allow_degraded {
         eprintln!(
             "goot solve: degraded — some stage fell back to a weaker path. Pass --allow-degraded to accept the result anyway."
+        );
+        return 3;
+    }
+    0
+}
+
+/// The offline path of `solve`: there is no model to fan out with, so the
+/// caller brings the branches.
+///
+/// They are scored with the heuristic, pruned, and the best survivor comes
+/// back unmerged. The run is degraded by construction — no judge spoke — and
+/// the exit code says so.
+fn cmd_solve_offline(options: &Options) -> i32 {
+    let candidates = match load_candidates(options) {
+        Ok(candidates) => candidates,
+        Err(err) => {
+            eprintln!("goot solve: {}", err);
+            return 2;
+        }
+    };
+    if candidates.is_empty() {
+        eprintln!(
+            "goot solve --no-llm: there is nothing to fan out. A fan-out needs a model:\n  \
+             - set \"api_key\" in the config file next to the binary, or\n  \
+             - pass the branches you already have with --candidate <file> (repeatable): they \
+             are then scored with the heuristic, not a judge, and the best one comes back \
+             unmerged."
+        );
+        return 2;
+    }
+
+    let mut config = base_config(options);
+    config.use_llm = false;
+    config.candidates = candidates;
+
+    let pipeline = match engine::run(None, config) {
+        Ok(pipeline) => pipeline,
+        Err(err) => {
+            eprintln!("goot solve: {}", err);
+            return 1;
+        }
+    };
+
+    emit_pipeline(&pipeline, options);
+    if pipeline.degraded && !options.allow_degraded {
+        eprintln!(
+            "goot solve: degraded — no judge was consulted, so the scores are heuristic and \
+             the answer was not merged. Pass --allow-degraded to accept the result anyway."
         );
         return 3;
     }
@@ -626,13 +701,17 @@ fn emit_graph(run: &graph::GraphRun, options: &Options, intent: shape::Intent) {
     }
 
     if let Some(dir) = &options.out {
-        if let Err(err) = write_graph_artifacts(run, dir) {
+        if let Err(err) = write_graph_artifacts(run, dir, intent) {
             eprintln!("goot: cannot write artifacts to {}: {}", dir, err);
         }
     }
 }
 
-fn write_graph_artifacts(run: &graph::GraphRun, dir: &str) -> Result<(), String> {
+fn write_graph_artifacts(
+    run: &graph::GraphRun,
+    dir: &str,
+    intent: shape::Intent,
+) -> Result<(), String> {
     let base = PathBuf::from(dir);
     fs::create_dir_all(&base).map_err(|e| e.to_string())?;
 
@@ -644,7 +723,18 @@ fn write_graph_artifacts(run: &graph::GraphRun, dir: &str) -> Result<(), String>
     .map_err(|e| e.to_string())?;
     fs::write(base.join("graph.dot"), run.graph.to_dot()).map_err(|e| e.to_string())?;
     fs::write(base.join("graph.md"), run.graph.to_markdown()).map_err(|e| e.to_string())?;
-    fs::write(base.join("run.json"), run.to_json().to_json_string()).map_err(|e| e.to_string())?;
+    // The shape travels with the artifacts: a later session can ask what
+    // shape this run had without running it again.
+    fs::write(
+        base.join("run.json"),
+        graph_result_json(run, intent).to_json_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        base.join("shape.json"),
+        shape::of_graph(run, intent).to_json().to_json_string(),
+    )
+    .map_err(|e| e.to_string())?;
 
     let mut trace = String::new();
     trace.push_str("# goot graph trace\n\n");
@@ -671,6 +761,68 @@ fn write_graph_artifacts(run: &graph::GraphRun, dir: &str) -> Result<(), String>
     fs::write(base.join("trace.md"), trace).map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+// ---------------------------------------------------------------- shape ----
+
+/// Read the shape of a run back from an artifact.
+///
+/// A graph run reports its shape while it runs. This asks the same question
+/// about a run that already happened: `goot shape --from out/run.json`.
+/// An artifact that carries the shape answers with it verbatim — intent
+/// included, so the verdict is the one that was made. An artifact that does
+/// not carry one is rebuilt from what it does carry, and says plainly that
+/// the intent was lost.
+fn cmd_shape(options: &Options) -> i32 {
+    let path = match options.from_file.clone() {
+        Some(path) => path,
+        None => {
+            eprintln!(
+                "goot shape: --from <file|dir> is required (a run.json, a graph.json, a \
+                 pipeline.json, or a directory holding them)"
+            );
+            return 2;
+        }
+    };
+    let path = PathBuf::from(&path);
+    let file = if path.is_dir() {
+        path.join("run.json")
+    } else {
+        path
+    };
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("goot shape: cannot read {}: {}", file.display(), err);
+            return 2;
+        }
+    };
+    let doc = match Json::parse(&text) {
+        Ok(doc) => doc,
+        Err(err) => {
+            eprintln!("goot shape: {} is not valid JSON: {}", file.display(), err);
+            return 2;
+        }
+    };
+    let shape = match shape::from_document(&doc) {
+        Some(shape) => shape,
+        None => {
+            eprintln!(
+                "goot shape: {} carries no shape — expected a graph run's run.json or \
+                 graph.json, or a fan-out's pipeline.json",
+                file.display()
+            );
+            return 2;
+        }
+    };
+    if options.json {
+        println!("{}", shape.to_json().to_json_string());
+    } else {
+        for line in shape.lines() {
+            println!("{}", line);
+        }
+    }
+    0
 }
 
 // ---------------------------------------------------------------- score ----
@@ -786,29 +938,7 @@ fn cmd_score(options: &Options, settings: &config::Config, settings_path: &Path)
 }
 
 fn heuristic_scores(config: &PipelineConfig, branches: &[Branch]) -> Vec<Score> {
-    let mut scores: Vec<Score> = branches
-        .iter()
-        .enumerate()
-        .map(|(index, branch)| {
-            let others: Vec<String> = branches
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != index)
-                .map(|(_, b)| b.text.clone())
-                .collect();
-            let dims = rubric::heuristic_dims(&branch.text, &config.ask, &others);
-            Score {
-                branch_id: branch.id.clone(),
-                total: rubric::total_from(&dims),
-                dims,
-                weakest_link: "heuristic score — no judge was consulted".to_string(),
-                killer: String::new(),
-                source: ScoreSource::Heuristic,
-            }
-        })
-        .collect();
-    scores.sort_by(|a, b| b.total.partial_cmp(&a.total).unwrap_or(std::cmp::Ordering::Equal));
-    scores
+    engine::heuristic_scores(config, branches)
 }
 
 // ---------------------------------------------------------------- merge ----
@@ -1476,6 +1606,53 @@ fn cmd_selftest(_options: &Options) -> i32 {
                     .get("shape")
                     .is_some(),
             );
+            // The shape travels with the artifact: a later session must be
+            // able to ask what shape this run had and get the same verdict.
+            let stored = graph_result_json(&run, graph_intent);
+            match shape::from_document(&stored) {
+                Some(read_back) => {
+                    check(
+                        &mut failures,
+                        "the shape survives the round trip through JSON",
+                        read_back.kind == dag.kind
+                            && read_back.intent == Some(graph_intent)
+                            && read_back.merge_nodes == dag.merge_nodes
+                            && read_back.calls == dag.calls
+                            && read_back.nodes == dag.nodes,
+                    );
+                    check(
+                        &mut failures,
+                        "the verdict read back is the verdict that was made",
+                        read_back.verdict() == dag.verdict(),
+                    );
+                }
+                None => check(
+                    &mut failures,
+                    "the shape could not be read back from the artifact",
+                    false,
+                ),
+            }
+            // A bare graph document carries no intent: the rebuild must not
+            // invent one, and its verdict must not call the run a collapse.
+            match shape::from_document(&run.graph.to_json()) {
+                Some(rebuilt) => {
+                    check(
+                        &mut failures,
+                        "a graph document without an intent does not get one",
+                        rebuilt.intent.is_none(),
+                    );
+                    check(
+                        &mut failures,
+                        "a rebuilt shape does not call the run a collapse",
+                        !rebuilt.verdict().contains("collapsed"),
+                    );
+                }
+                None => check(
+                    &mut failures,
+                    "the graph document could not be read back",
+                    false,
+                ),
+            }
             println!("--- shape: the graph run above ---");
             for line in dag.lines() {
                 println!("  {}", line);
@@ -1484,6 +1661,56 @@ fn cmd_selftest(_options: &Options) -> i32 {
         Err(err) => check(
             &mut failures,
             &format!("the graph search failed: {}", err),
+            false,
+        ),
+    }
+
+    // --- phase 7: the offline path scores the branches it is given ---------
+    // Without a model there is no fan-out: the caller brings the branches.
+    // They are scored with the heuristic, pruned, and the best one comes
+    // back unmerged — and the run says all of that.
+    let offline_config = PipelineConfig {
+        goal: "the report is written".to_string(),
+        ask: "the report is written".to_string(),
+        branches: 2,
+        keep: 1,
+        use_llm: false,
+        candidates: vec![
+            "Write the report: the deploy restarts the connection pool.".to_string(),
+            "Write the report: the disk filled up.".to_string(),
+        ],
+        ..PipelineConfig::default()
+    };
+    match engine::run(None, offline_config) {
+        Ok(pipeline) => {
+            check(
+                &mut failures,
+                "the offline run scored the supplied branches",
+                pipeline.scores.len() == 2,
+            );
+            check(
+                &mut failures,
+                "the offline run kept exactly --keep branches",
+                pipeline.kept_ids.len() == 1,
+            );
+            check(
+                &mut failures,
+                "the offline run returned an answer",
+                !pipeline.answer.trim().is_empty(),
+            );
+            check(&mut failures, "the offline run says it was degraded", pipeline.degraded);
+            check(
+                &mut failures,
+                "the offline run never claims a judge",
+                pipeline
+                    .trace
+                    .iter()
+                    .any(|line| line.contains("no judge was consulted")),
+            );
+        }
+        Err(err) => check(
+            &mut failures,
+            &format!("the offline run failed: {}", err),
             false,
         ),
     }

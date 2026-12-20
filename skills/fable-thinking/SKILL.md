@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.9.0"
+  version: "1.10.0"
 ---
 
 # Fable Thinking
@@ -356,6 +356,7 @@ goot graph --goal "<end-state>" --ask "<the request>" --depth 2 --beam 2  # deep
 goot score --candidate a.md --candidate b.md --goal "<end-state>"   # judge your own
 goot rank --scores scores.json --keep 2                             # prune, no model needed
 goot floor --ask "<the request>" --answer draft.md --strict          # no model needed
+goot shape --from out/run.json                                       # what shape was that run?
 ```
 
 **Two shapes of search — pick one deliberately.** `solve` is a star: N
@@ -385,6 +386,20 @@ verdict line reads the run against what you asked for, so the two cases stay
 apart: a star you asked for (`--depth 1`, `--no-aggregate`) says so, and only
 a merge that silently never fired is reported as *collapsed to a STAR*. Read
 that verdict before you describe the run as a graph search.
+
+The shape travels with the artifacts, so the same question can be asked about
+a run that already happened: `goot shape --from out/run.json` prints the
+report again, intent included — the verdict you read back is the verdict that
+was made, not a fresh guess. An older artifact that never recorded its intent
+is rebuilt from what it does carry, and the rebuilt verdict says so instead of
+calling the result a collapse.
+
+**No key? Score what you already have.** `goot solve --no-llm` does not need
+a model: hand it the branches you produced elsewhere (`--candidate`, repeatable)
+and it scores them with the deterministic heuristic, prunes to `--keep`, and
+returns the best survivor unmerged. The run is degraded by construction — no
+judge spoke — so it exits `3` unless `--allow-degraded` is passed. A fan-out
+still needs a model; the tool says so rather than inventing branches.
 
 `goot rank` is the mechanical half with no model call at all: hand it a
 scores file — from `score --json`, or written by a judge that is not this
