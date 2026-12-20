@@ -1,0 +1,438 @@
+# Graph of Operations — mechanical fan-out, adversarial judging, disciplined merge
+
+Answering once is cheap but biased: the first plausible line of attack is the
+one your priors produced, and the longer it is the more convincing it feels.
+The Graph-of-Operations idea (Besta et al., *Graph of Thoughts*, 2023) is to
+model reasoning as a **graph of operations executed by a model** — generate,
+score, prune, merge — instead of one long chain of thought. The insight that
+matters: the *operations* carry the quality. A model asked for "three options"
+returns three options; a model asked to *score* options against a rubric and
+*kill* the weak ones behaves differently.
+
+This reference is the protocol's version of that: when to fan out, what each
+operation must do, and how to read the result honestly. The skill ships a
+standalone binary (`bin/goot`) that performs the mechanical part — it keeps the
+branch bodies out of your transcript, judges them adversarially, and refuses to
+merge anything that did not survive.
+
+## When to load this reference
+
+Load BEFORE committing to an answer on anything open-ended, contested, or
+expensive to get wrong: architecture and design choices, root-cause diagnosis
+where several mechanisms fit, strategy, "what is the state of X" research, and
+any question where the first answer that arrives is suspiciously fluent.
+
+Load it when you can afford one of these:
+
+- you can generate genuinely different approaches (a generic request usually
+  produces variations of one approach);
+- a cheap observation could kill most of the options;
+- the decision is hard to reverse, so the cost of being wrong is high;
+- work is already split across parallel workers, and their outputs need
+  judging rather than concatenation.
+
+Skip it for: lookups with a known answer, mechanical edits, anything the
+Proportionality Gate classifies as Direct, and questions where one cheap
+tool call settles the matter — a fan-out cannot beat a two-second grep, and
+running one anyway is a calibration failure, not diligence.
+
+## Know Your Own Defaults (fan-out failure modes)
+
+- **Convergent fan-out** — every branch arrives at the same answer wearing
+  different hats. Five branches that agree are one branch with a trust problem.
+- **Strawman symmetry** — branches written so the favorite wins; the diversity
+  is decorative.
+- **Fluent-branch bias** — the longest, most confident, most quotable branch
+  wins the ranking, which is a bias toward verbosity, not toward correctness.
+- **Scoring without killing** — branches are rated, nothing is eliminated, and
+  the merge is a vote between equals. If nothing dies, the fan-out did no work.
+- **Answer laundering** — merging strips caveats, hedges and weak links,
+  producing a cleaner-sounding claim that no branch actually supports.
+- **Fan-out as procrastination** — twelve branches, no decision, no deadline.
+- **Context pollution** — all branch bodies pasted into the transcript; the
+  reader (and the next turn) drowns in the draft and lose the conclusion.
+- **Judge collusion** — the same model that wrote a branch grades it, and
+  models prefer their own style. Score branches in isolation, against a rubric,
+  not against each other's vibes.
+- **Unverified merge** — the merged answer asserts more than any branch did.
+  A merge may select and connect; it may not invent.
+
+## The graph of operations (the pipeline, in order)
+
+Each operation has one job. Skipping one is a decision — name it, do not skip
+it silently.
+
+1. **GENERATE (fan-out).** Produce a quota of *materially different* branches
+   (three to five; more only when the option space is genuinely wide). Every
+   branch states: the move, the mechanism, the evidence and its claim type,
+   the cost and risk, and its own weakest link. Branch from **angles**, not from
+   phrasings: first principles, mechanism, contrarian, empirical, minimal,
+   systemic, red team, operator. Fill the quota before judging any of them —
+   judgment during generation is what produces convergence.
+2. **SCORE (judge).** Judge each branch **in isolation** against a fixed
+   rubric, never against the other branches. Six dimensions, weighted:
+   goal fidelity (0.30), mechanism (0.25), evidence (0.20), risk (0.10),
+   cost (0.10), novelty (0.05). The rubric is the anti-bias device: it converts
+   "which one do I like" into six observable questions. The judge also returns
+   the branch's weakest link and the strongest objection against it.
+3. **ATTACK (red team).** Take the shortlist and try to kill it. A kill
+   requires a concrete, checkable reason: a wrong mechanism, a missing object,
+   a violated constraint, a fact that does not hold. Style complaints are not
+   kills. If nothing can be killed, that is a finding — say so, do not fake a
+   contest.
+4. **PRUNE.** Keep the top K survivors (K = 2 is the default; 3 when the
+   branches disagree on mechanism). Record what was killed and why: the
+   rejects are the evidence that the space was searched.
+5. **MERGE (fan-in).** Synthesize the survivors into one answer: outcome
+   first, then the reasoning that survived, then the weakest link and what is
+   still open. Resolve conflicts explicitly — say which branch wins and why.
+   A merge may connect and select; it may not invent, and it may not delete
+   the caveats that made a branch weak. The merge carries two things in: the
+   **weakest link of every surviving branch** and the **red team's objection
+   and weakest link**. Both must appear in the final answer — addressed, or
+   dismissed with a reason. `goot` passes both into the merge prompt, so a
+   caveat cannot be laundered away by the synthesis step.
+6. **CHECK (the Floor).** The merged answer must still use the request's
+   details. Merging is where unused constraints get lost, so run the leftovers
+   check on the **final** text, not on the drafts.
+
+## Running the pipeline with the bundled binary
+
+The skill ships `goot` — a dependency-free Rust binary that performs steps
+1-6 mechanically.
+
+**Locating it.** It sits next to this skill:
+
+```
+<skill_dir>/bin/goot          # the binary
+<skill_dir>/tools/goot/       # its source, README and build script
+```
+
+Resolve `<skill_dir>` as the directory containing `SKILL.md` (Claude Code
+plugin: `$CLAUDE_PLUGIN_ROOT`; zeroclaw:
+`~/.zeroclaw/shared/skills/<bundle>/fable-thinking`; anywhere else: the path
+the skill was installed to). The shipped binary is static x86-64 Linux; on
+another platform rebuild it with `<skill_dir>/tools/goot/build.sh` (needs a Rust
+toolchain, nothing else) or run the protocol by hand below.
+
+**Model access.** The binary talks to any OpenAI-compatible endpoint. The API
+key, the base URL and the model live in **one file, next to the binary**:
+
+```
+<skill_dir>/bin/goot-config.json
+```
+
+The file is created on the first run — mode `0600`, because it holds a key —
+and then edited by hand. There are no key flags and no environment variables:
+`--api-key`, `--api-key-file`, `--api-key-env`, `--base-url` and `--model`
+were removed, and passing one now exits 2 with a pointer to the config file.
+
+| Setting | Where | Default |
+|---|---|---|
+| API key | `api_key` in `goot-config.json` | — |
+| Base URL | `base_url` in `goot-config.json` | `https://api.minimax.io/v1` |
+| Model | `model` in `goot-config.json` | `MiniMax-M3.1-Flash` |
+
+Sampling temperature is per stage: `--temperature <f>` for the generation
+calls (default `0.85`), `--judge-temperature <f>` for the judge, attack and
+merge calls (default `0.2`).
+
+The key never appears in output, logs or error messages. `curl` must be on
+`PATH` — it does the HTTPS call, which is why the binary needs no TLS stack
+and no third-party crates. `goot score --judge <file>` takes the scores from
+an outside judge and needs no key at all.
+
+**The commands.**
+
+```bash
+# Full pipeline: generate → score → attack → prune → merge → check
+goot solve --goal "<the end-state you want>" --ask "<the request as asked>" \
+           --branches 5 --keep 2 --out /tmp/goot-run
+
+# Judge and rank candidates you (or your sub-agents) already produced
+goot score --candidate a.md --candidate b.md --goal "<the end-state>"
+goot merge --candidate a.md --candidate b.md --goal "<the end-state>" --keep 2
+
+# Prune a scores file with no model call at all
+goot rank --scores scores.json --keep 2 [--killed b3,b4]
+
+# The Floor's leftovers check, deterministic, no model needed
+goot floor --ask "<the request>" --answer draft.md --strict
+
+# The rubric and the branch personas as JSON (another harness can apply them itself)
+goot rubric
+
+# Verify the install without touching the network
+goot selftest
+```
+
+**What comes back.** `solve` prints the merged answer on stdout and the trace
+on stderr; `--json` prints one JSON envelope (answer, branches, scores,
+attack report, floor report, trace, token usage); `--out DIR` writes
+`answer.md`, `scores.json`, `pipeline.json`, `trace.md` and `branches/bN.md`.
+
+**Reading the result honestly.**
+
+- The score table labels every row `LLM_JUDGE` or `HEURISTIC`. A `HEURISTIC`
+  row is a structural estimate, not a judgement — never present it as one.
+- `degraded: true` means some stage fell back: the judge output was unusable,
+  the model call failed, or the tool ran with `--no-llm`. A degraded run is
+  weaker evidence, and the delivery should say so.
+- The attack report's `killed_ids` is the interesting part: if nothing was
+  killed, the branches were probably variations of one idea.
+- The floor report's `missing` list names request details the final answer
+  ignored. Each one is either a trap or a constraint you dropped.
+
+**Cost.** `solve` with 5 branches and 2 kept makes about 12 model calls
+(5 generate, 5 judge — run in parallel —, 1 attack, 1 merge). The branch
+bodies stay inside the binary, so only the answer, the table and the trace
+cost your context.
+
+## Running the pipeline without the binary
+
+The binary is a convenience, not a dependency. In any harness:
+
+1. **Generate.** Spawn N workers, each given a *different* angle from the
+   persona list (printed by `goot rubric`) and the same goal and request.
+   Tell each worker the shape: move, mechanism, evidence and claim type, cost
+   and risk, weakest link. Keep the branches in their own files, not in your
+   context — a fan-out that floods the transcript is a worse fan-out.
+2. **Score.** Apply the rubric dimension by dimension, per branch, in
+   isolation. If you have the binary, `goot score --candidate ...` does it.
+3. **Attack.** Take the shortlist and write the strongest objection to each.
+   Kill only on a concrete reason; record the kill.
+4. **Prune.** Keep the top K. Note the rejects and their causes.
+5. **Merge.** Synthesize; resolve conflicts explicitly; keep the caveats.
+6. **Check.** Run the leftovers check on the final text.
+
+If no model key is available anywhere, the minimum bar survives: `goot floor`
+is fully deterministic, and the rubric in `references/graph-operations.md`
+plus `references/thinking-modes.md` still apply to a fan-out you run with the
+model you already have.
+
+## Running the graph without an API key
+
+`goot` reads its model settings from one file next to the binary —
+`goot-config.json` — which the first run creates. Fill in `api_key` (and
+change `base_url` / `model` if you need another endpoint) and the
+model-backed commands work. Leave the key empty — or let a model call fail —
+and those commands **fall back to the offline path on their own**: heuristic
+scores, exit code 3, never a silent success. There are no key flags and no
+environment variables; the file is the only place the settings come from.
+
+`goot rank` is the mechanical half with **no model call at all**. When the
+judge lives outside the binary — in your own harness, scoring branches with
+the model you already have — the *selection* still has to be mechanical, or
+it quietly becomes a matter of taste. `rank` reads a scores file, normalizes
+it against the rubric, drops the branches the red team killed, prunes to the
+top K, and reports every drop with its reason.
+
+### Judging from outside the tool
+
+The tool needs a model of its own for `solve` (it writes the branches) and for
+`score` (it calls the judge). When it has none, the judging can still happen —
+outside it. You, the agent, can call a model: as a sub-agent, as a child
+task, as a plain model call. Which mechanism you have is your business; the
+tool only needs the *result*. What it asks for is a contract, not a
+particular tool:
+
+| | |
+|---|---|
+| **in** | the goal, the request as asked, one branch, the rubric — six questions with their weights (`goot rubric`) |
+| **out** | JSON: `{"dims": {"goal_fidelity": 0-5, "mechanism": 0-5, "evidence": 0-5, "risk": 0-5, "cost": 0-5, "novelty": 0-5}, "weakest_link": "…", "killer": "…"}` |
+| **shape** | one call per branch; fan out in parallel when your system allows it |
+
+`weakest_link` names the single weakest dimension of that branch and why.
+`killer` is empty unless the branch must be killed outright.
+
+Then hand the result over:
+
+```bash
+goot score --candidate a.md --candidate b.md --judge judges.json   # score, no model
+goot rank  --scores scores.json --keep 2 --recompute              # prune, no model
+goot floor --ask "<the request>" --answer draft.md --strict       # leftovers, no model
+```
+
+`--judge` reads a file in the shape `goot score --json` emits:
+
+```json
+{
+  "judge": "external:agent",
+  "scores": [
+    {"branch_id": "c1",
+     "dims": {"goal_fidelity": 4, "mechanism": 3, "evidence": 3,
+              "risk": 2, "cost": 4, "novelty": 3},
+     "source": "LLM_JUDGE",
+     "weakest_link": "no rollback plan"}
+  ]
+}
+```
+
+`branch_id` is optional: with it, scores are bound by id (`c1`, `c2`, … in the
+order the candidates were given); without it, by position. Three rules, and
+the tool holds you to all three:
+
+- **Report the dimensions, not the total.** The tool does the arithmetic —
+  rubric weights, then the 0-100 scale. A `total` in the file is ignored.
+- **Never claim a judgement you do not have.** `source: "LLM_JUDGE"` is a
+  claim the tool records but cannot verify, and it never invents one: a file
+  without `source` comes back as heuristic rows and a degraded run (exit 3).
+- **Every branch must be scored.** A missing score, or a score for an unknown
+  branch, is an error (exit 2) — never a silent drop.
+
+One more trap the tool cannot solve for you: when the outside judge ties two
+branches, the order in the file decides who survives. Break the tie on
+purpose — a killed branch (`--killed`), or a dimension the judge cared about
+— not by accident.
+
+The scores file is JSON. Either shape works — an object with a `scores`
+array, or a bare array:
+
+```json
+{"scores": [
+  {"branch_id": "b1", "total": 88, "source": "LLM_JUDGE",
+   "dims": {"goal_fidelity": 4, "mechanism": 4, "evidence": 4, "risk": 3, "cost": 4, "novelty": 3},
+   "weakest_link": "no rollback plan", "killer": ""}
+]}
+```
+
+- `branch_id` (or `id`) is required. `total` is optional — it is derived
+  from the dimensions when missing, and `--recompute` forces the derivation.
+- `dims` may be nested or sit flat at the top level; both are read.
+- `source` is optional. **A score with no `source` is never presented as a
+  judgement** — it is treated as heuristic and the tool says so.
+- A dimension above 5 means the file used a 0..100 scale; the values are
+  rescaled to 0..5, and the tool says so.
+
+**The full no-key workflow.**
+
+1. **Fan out.** Spawn one worker per persona (`goot rubric` prints the list),
+   each writing its branch to its own file.
+2. **Score.** Judge each branch in isolation with your own model and write
+   the result to `scores.json` in the shape above.
+3. **Kill.** Record the branches a red team could not defend:
+   `goot rank --scores scores.json --killed b3,b4`.
+4. **Prune.** `goot rank --scores scores.json --keep 2` → the kept set, plus
+   the reason every other branch died.
+5. **Merge.** Synthesize the kept branches yourself, keeping their caveats.
+6. **Check.** `goot floor --ask "<the request>" --answer answer.md --strict`.
+
+**Exit codes.** `0` success · `1` runtime failure · `2` usage error ·
+`3` degraded — the run finished, but no judge was consulted (or the judge
+output was unusable), so those scores are not judgements. `--allow-degraded`
+turns `3` back into `0` when you accept the weaker result on purpose.
+
+## Choosing N and K
+
+| Situation | Branches | Keep | Why |
+|---|---|---|---|
+| One mechanism fits, one cheap check would settle it | 2-3 | 1 | A fan-out cannot beat a two-second probe |
+| Diagnosis with several plausible mechanisms | 4-5 | 2 | Distinct mechanisms are the point |
+| Architecture / strategy, hard to reverse | 5 | 2-3 | Buy diversity, pay for the merge |
+| Review or audit of an existing artifact | 3 (critic, tester, operator) | 1-2 | Roles beat angles here |
+| Creative / constrained writing | 5 | 2 | `references/thinking-modes.md` generators |
+
+Cost rule: branches ≈ 5, keep ≈ 2. If you cannot name what a sixth branch
+would do differently, stop at five.
+
+## What good graph-of-operations output looks like (evaluable)
+
+- **Real diversity** — at least three branches with *different mechanisms*,
+  verifiable by reading them side by side.
+- **A kill that happened** — at least one branch died to a stated reason, or
+  an explicit statement that none could be killed.
+- **Rubric-typed scores** — every score dimension observed, not vibes.
+- **A merge that resolves conflicts** — disagreements named, winner named,
+  reason given.
+- **Carried caveats** — the weakest link of the shortlist survives into the
+  final answer, and the red team's objection is answered or explicitly
+  dismissed.
+- **Leftovers closed** — every request detail either used or explicitly
+  dismissed.
+- **A trace** — what was generated, scored, killed, kept, merged, and what it
+  cost.
+
+## Slop catalog (matches are failed gates)
+
+- "I considered several approaches" — none named, none killed.
+- Three branches that differ only in wording.
+- A scoring table with no weakest link anywhere.
+- A merge that is more confident than any branch that fed it.
+- The final answer with every caveat removed because the branches disagreed.
+- Twelve branches, no decision, no deadline.
+- A fan-out that produced no observation the original single answer would not
+  have produced.
+
+## Details models habitually miss
+
+- The branch that reaches the goal end-state versus the one that stops at a
+  milestone — the rubric's heaviest dimension exists for exactly this.
+- The branch that is right for the wrong reason (mechanism missing, verdict
+  correct) — a merge that drops it loses the truth for the wrong reason.
+- Reversibility: among equally good branches, the reversible one wins.
+- What the fan-out *cannot* see: the option nobody generates because it is
+  embarrassing, unorthodox, or "not how we do things". Counter it by giving one
+  branch the contrarian or the removal persona explicitly.
+- Cost asymmetry: one branch may be right and unaffordable.
+- Whether the request's details survived the merge — merge is where unused
+  constraints disappear.
+
+## Verify (the loop)
+
+1. Every branch names a distinct mechanism, not a distinct phrasing.
+2. Every branch carries a weakest link.
+3. Every score row says where its number came from (`LLM_JUDGE` /
+   `HEURISTIC`).
+4. At least one branch was killed, or the report says none could be.
+5. The kept set is the score ranking minus the kills — no hand-picking.
+6. The merged answer names any conflict it resolved.
+7. The final text passed the leftovers check.
+8. The delivery states the weakest link of the merge, and any degradation.
+
+## Evaluate before delivering (act-backed, per the Self-Review Gate)
+
+| Dimension | Passes when | Proven by |
+|-----------|-------------|-----------|
+| Diversity | three or more branches with different mechanisms | branch files side by side |
+| Quota | generation finished before any judgment | the branch sheet order |
+| Judging | scores from the rubric, per branch, in isolation | score table with source labels |
+| Killing | a stated kill, or an explicit "none could be killed" | attack report |
+| Merge | conflicts resolved explicitly, caveats retained | merged text |
+| Floor | request details used or dismissed | floor report |
+| Calibration | weakest link and any degradation stated in the delivery | the delivery itself |
+
+## Branch sheet template
+
+```text
+Goal (end-state, option-free): ...
+Request (as asked): ...
+
+Branch b1 — <angle>: move | mechanism | evidence (OBSERVED/DERIVED/PRIOR/ASSUMED) | cost & risk | weakest link
+Branch b2 — <angle>: ...
+Branch b3 — <angle>: ...
+Branch b4 — <angle>: ...
+Branch b5 — <angle>: ...
+
+Scores (rubric, isolated):
+  b1 goal 4 mech 3 evid 2 risk 2 cost 4 nov 5 = 68  weakest: ...
+  b2 ...
+Attack: killed b3 — <concrete reason>
+Kept: b1, b5
+Merge conflicts: b1 and b5 disagree on X — b5 wins because ...
+Final weakest link: ...
+Floor: 4/5 request details used; unused: "5 minutes" — used in step 3
+```
+
+## Do / Don't
+
+| Don't | Instead |
+|-------|---------|
+| Generate one branch and call it a comparison | Fill the angle quota before judging |
+| Judge branches against each other | Judge each against the rubric, in isolation |
+| Let nothing die | Require a stated kill, or state that none was possible |
+| Paste every branch into the transcript | Keep branches in files; return the answer, table, trace |
+| Merge into something more confident than its parts | Merge selects and connects; it never invents |
+| Drop caveats during the merge | Carry the weakest link into the final answer |
+| Report a HEURISTIC score as a judgement | Label it, or do not report it |
+| Fan out on a question one grep settles | Probe first; the cheapest kill wins |
+| Re-run the fan-out because the first one felt thin | Fix the angle set or the rubric, not the sample size |

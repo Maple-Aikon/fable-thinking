@@ -1,0 +1,429 @@
+//! End-to-end checks of the command-line surface (no network, no model).
+
+use std::fs;
+use std::path::PathBuf;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("goot-it-{}-{}", std::process::id(), name));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// A config file that already exists, so the command under test actually runs
+/// instead of hitting the first-run path.
+fn ready_config(name: &str) -> PathBuf {
+    let dir = temp_dir(name);
+    let path = dir.join("goot-config.json");
+    fs::write(
+        &path,
+        "{\n  \"api_key\": \"\",\n  \"base_url\": \"https://api.minimax.io/v1\",\n  \"model\": \"MiniMax-M3.1-Flash\"\n}\n",
+    )
+    .unwrap();
+    path
+}
+
+fn run(args: Vec<String>, config: &PathBuf) -> i32 {
+    goot::cli::run_at(args, config.clone())
+}
+
+#[test]
+fn floor_reports_unused_details() {
+    let dir = temp_dir("floor");
+    let answer_path = dir.join("answer.txt");
+    fs::write(&answer_path, "Moved the files to the backup.").unwrap();
+
+    let code = run(
+        vec![
+            "floor".to_string(),
+            "--ask".to_string(),
+            "Move 12 files to the backup in 5 minutes".to_string(),
+            "--answer".to_string(),
+            answer_path.to_str().unwrap().to_string(),
+            "--strict".to_string(),
+        ],
+        &ready_config("floor-cfg"),
+    );
+    assert_eq!(code, 1, "leftovers must fail a strict floor check");
+}
+
+#[test]
+fn floor_passes_when_every_detail_is_used() {
+    let dir = temp_dir("floor-ok");
+    let answer_path = dir.join("answer.txt");
+    fs::write(
+        &answer_path,
+        "Moved 12 files to the backup; it took 5 minutes.",
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "floor".to_string(),
+            "--ask".to_string(),
+            "Move 12 files to the backup in 5 minutes".to_string(),
+            "--answer".to_string(),
+            answer_path.to_str().unwrap().to_string(),
+            "--strict".to_string(),
+        ],
+        &ready_config("floor-ok-cfg"),
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn rubric_command_succeeds() {
+    assert_eq!(
+        run(vec!["rubric".to_string()], &ready_config("rubric-cfg")),
+        0
+    );
+}
+
+#[test]
+fn selftest_command_succeeds() {
+    assert_eq!(
+        run(vec!["selftest".to_string()], &ready_config("selftest-cfg")),
+        0
+    );
+}
+
+#[test]
+fn unknown_command_is_an_error() {
+    assert_eq!(
+        run(vec!["nonsense".to_string()], &ready_config("unknown-cfg")),
+        2
+    );
+}
+
+#[test]
+fn solve_without_goal_is_rejected() {
+    assert_eq!(
+        run(vec!["solve".to_string()], &ready_config("solve-cfg")),
+        2
+    );
+}
+
+#[test]
+fn the_first_run_creates_the_config_file_and_stops() {
+    let dir = temp_dir("first-run");
+    let config_path = dir.join("goot-config.json");
+    assert!(!config_path.exists());
+
+    let code = run(vec!["rubric".to_string()], &config_path);
+    assert_eq!(code, 0, "the first run is not an error");
+    assert!(config_path.exists(), "the config file must be created");
+
+    let body = fs::read_to_string(&config_path).unwrap();
+    assert!(body.contains("\"api_key\""));
+    assert!(body.contains("\"base_url\""));
+    assert!(body.contains("\"model\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_config_file_is_created_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("config-mode");
+    let config_path = dir.join("goot-config.json");
+
+    let code = run(vec!["rubric".to_string()], &config_path);
+    assert_eq!(code, 0, "the first run is not an error");
+
+    let mode = fs::metadata(&config_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the config file holds a key: it must be 0600, got {:o}", mode);
+}
+
+#[test]
+fn a_configured_key_is_read_from_the_file() {
+    let dir = temp_dir("configured");
+    let config_path = dir.join("goot-config.json");
+    fs::write(
+        &config_path,
+        "{\"api_key\": \"sk-test\", \"base_url\": \"http://127.0.0.1:1/v1\", \"model\": \"m\"}",
+    )
+    .unwrap();
+    let config = goot::config::load(&config_path).unwrap().unwrap();
+    assert!(config.is_configured());
+    assert_eq!(config.api_key, "sk-test");
+    assert_eq!(config.base_url, "http://127.0.0.1:1/v1");
+    assert_eq!(config.model, "m");
+}
+
+#[test]
+fn an_unconfigured_config_falls_back_to_the_offline_scorer() {
+    let dir = temp_dir("unconfigured");
+    let candidate = dir.join("answer.md");
+    fs::write(&candidate, "Use the cache; it is stale after an hour.").unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.to_str().unwrap().to_string(),
+            "--goal".to_string(),
+            "a working cache".to_string(),
+        ],
+        &ready_config("unconfigured-cfg"),
+    );
+    assert_eq!(
+        code, 3,
+        "scoring without a key is degraded evidence, not a clean success"
+    );
+}
+
+#[test]
+fn a_broken_config_is_an_error_not_a_silent_default() {
+    let dir = temp_dir("broken-config");
+    let config_path = dir.join("goot-config.json");
+    fs::write(&config_path, "{not json").unwrap();
+    assert_eq!(run(vec!["rubric".to_string()], &config_path), 2);
+}
+
+#[test]
+fn the_key_flags_point_at_the_config_file_instead() {
+    let dir = temp_dir("removed-flags");
+    let config_path = dir.join("goot-config.json");
+    fs::write(&config_path, "{\"api_key\": \"k\"}").unwrap();
+
+    for flag in [
+        "--api-key",
+        "--api-key-file",
+        "--api-key-env",
+        "--base-url",
+        "--model",
+    ] {
+        assert_eq!(
+            run(
+                vec![
+                    "solve".to_string(),
+                    flag.to_string(),
+                    "value".to_string(),
+                    "--goal".to_string(),
+                    "g".to_string(),
+                ],
+                &config_path
+            ),
+            2,
+            "{} must be rejected",
+            flag
+        );
+    }
+}
+
+#[test]
+fn rank_keeps_the_top_k_from_a_scores_file() {
+    let dir = temp_dir("rank");
+    let scores_path = dir.join("scores.json");
+    fs::write(
+        &scores_path,
+        r#"{"scores":[
+            {"branch_id":"b1","total":88,"source":"LLM_JUDGE","dims":{"goal_fidelity":4,"mechanism":4,"evidence":4,"risk":3,"cost":4,"novelty":3},"weakest_link":"no rollback plan"},
+            {"branch_id":"b2","total":64,"source":"LLM_JUDGE","dims":{"goal_fidelity":3,"mechanism":3,"evidence":2,"risk":2,"cost":3,"novelty":2},"weakest_link":"unverified"},
+            {"branch_id":"b3","total":41,"source":"LLM_JUDGE","dims":{"goal_fidelity":2,"mechanism":2,"evidence":2,"risk":2,"cost":2,"novelty":2},"weakest_link":"vague"}
+        ]}"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "rank".to_string(),
+            "--scores".to_string(),
+            scores_path.to_str().unwrap().to_string(),
+            "--keep".to_string(),
+            "2".to_string(),
+        ],
+        &ready_config("rank-cfg"),
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn rank_drops_the_branches_the_red_team_killed() {
+    let dir = temp_dir("rank-killed");
+    let scores_path = dir.join("scores.json");
+    fs::write(
+        &scores_path,
+        r#"[{"branch_id":"b1","total":88,"source":"LLM_JUDGE","dims":{"goal_fidelity":4,"mechanism":4,"evidence":4,"risk":3,"cost":4,"novelty":3}},
+            {"branch_id":"b2","total":64,"source":"LLM_JUDGE","dims":{"goal_fidelity":3,"mechanism":3,"evidence":2,"risk":2,"cost":3,"novelty":2}}]"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "rank".to_string(),
+            "--scores".to_string(),
+            scores_path.to_str().unwrap().to_string(),
+            "--keep".to_string(),
+            "1".to_string(),
+            "--killed".to_string(),
+            "b1".to_string(),
+        ],
+        &ready_config("rank-killed-cfg"),
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn rank_without_a_scores_file_is_a_usage_error() {
+    assert_eq!(
+        run(vec!["rank".to_string()], &ready_config("rank-missing-cfg")),
+        2
+    );
+}
+
+#[test]
+fn rank_rejects_a_file_that_is_not_a_scores_file() {
+    let dir = temp_dir("rank-bad");
+    let scores_path = dir.join("scores.json");
+    fs::write(&scores_path, "{\"nonsense\": true}").unwrap();
+
+    let code = run(
+        vec![
+            "rank".to_string(),
+            "--scores".to_string(),
+            scores_path.to_str().unwrap().to_string(),
+        ],
+        &ready_config("rank-bad-cfg"),
+    );
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn scoring_without_a_judge_is_reported_as_degraded() {    let dir = temp_dir("score-degraded");
+    let candidate = dir.join("answer.md");
+    fs::write(&candidate, "Use the cache; it is stale after an hour.").unwrap();
+
+    let args = vec![
+        "score".to_string(),
+        "--candidate".to_string(),
+        candidate.to_str().unwrap().to_string(),
+        "--goal".to_string(),
+        "a working cache".to_string(),
+        "--no-llm".to_string(),
+    ];
+    assert_eq!(
+        run(args.clone(), &ready_config("score-degraded-cfg")),
+        3,
+        "a score without a judge must not look like a clean success"
+    );
+
+    let mut accepted = args;
+    accepted.push("--allow-degraded".to_string());
+    assert_eq!(run(accepted, &ready_config("score-degraded-cfg2")), 0);
+}
+
+#[test]
+fn a_judge_file_scores_the_branches_without_a_key() {
+    let dir = temp_dir("judge-file");
+    let candidate = dir.join("answer.md");
+    fs::write(&candidate, "Use the cache; it goes stale after an hour.").unwrap();
+    let judge = dir.join("judges.json");
+    fs::write(
+        &judge,
+        r#"{"judge":"external:agent","scores":[
+            {"branch_id":"c1","dims":{"goal_fidelity":4,"mechanism":3,"evidence":3,"risk":2,"cost":4,"novelty":3},
+             "source":"LLM_JUDGE","weakest_link":"no rollback plan"}
+        ]}"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.to_str().unwrap().to_string(),
+            "--goal".to_string(),
+            "a working cache".to_string(),
+            "--judge".to_string(),
+            judge.to_str().unwrap().to_string(),
+        ],
+        &ready_config("judge-cfg"),
+    );
+    assert_eq!(code, 0, "an outside judge is a judge, not a degraded run");
+}
+
+#[test]
+fn a_judge_file_without_a_source_is_degraded() {
+    let dir = temp_dir("judge-nosource");
+    let candidate = dir.join("answer.md");
+    fs::write(&candidate, "Use the cache; it goes stale after an hour.").unwrap();
+    let judge = dir.join("judges.json");
+    fs::write(
+        &judge,
+        r#"[{"branch_id":"c1","dims":{"goal_fidelity":4,"mechanism":3,"evidence":3,"risk":2,"cost":4,"novelty":3}}]"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.to_str().unwrap().to_string(),
+            "--goal".to_string(),
+            "a working cache".to_string(),
+            "--judge".to_string(),
+            judge.to_str().unwrap().to_string(),
+        ],
+        &ready_config("judge-nosource-cfg"),
+    );
+    assert_eq!(
+        code, 3,
+        "a score the file does not claim as judged must not pass as a clean success"
+    );
+}
+
+#[test]
+fn a_judge_file_that_misses_a_branch_is_an_error() {
+    let dir = temp_dir("judge-missing");
+    let first = dir.join("a.md");
+    let second = dir.join("b.md");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    let judge = dir.join("judges.json");
+    fs::write(
+        &judge,
+        r#"[{"branch_id":"c1","dims":{"goal_fidelity":4,"mechanism":3,"evidence":3,"risk":2,"cost":4,"novelty":3},"source":"LLM_JUDGE"}]"#,
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            first.to_str().unwrap().to_string(),
+            "--candidate".to_string(),
+            second.to_str().unwrap().to_string(),
+            "--goal".to_string(),
+            "a working cache".to_string(),
+            "--judge".to_string(),
+            judge.to_str().unwrap().to_string(),
+        ],
+        &ready_config("judge-missing-cfg"),
+    );
+    assert_eq!(code, 2, "a missing score must be an error, not a silent drop");
+}
+
+#[test]
+fn judge_and_no_llm_contradict_each_other() {
+    let dir = temp_dir("judge-nollm");
+    let candidate = dir.join("answer.md");
+    fs::write(&candidate, "answer").unwrap();
+    let judge = dir.join("judges.json");
+    fs::write(&judge, "[]").unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.to_str().unwrap().to_string(),
+            "--goal".to_string(),
+            "a working cache".to_string(),
+            "--judge".to_string(),
+            judge.to_str().unwrap().to_string(),
+            "--no-llm".to_string(),
+        ],
+        &ready_config("judge-nollm-cfg"),
+    );
+    assert_eq!(code, 2);
+}

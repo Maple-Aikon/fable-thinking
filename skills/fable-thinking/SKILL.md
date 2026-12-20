@@ -1,14 +1,14 @@
 ---
 name: fable-thinking
-description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget.
+description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and bundled goot binary add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space.
 user-invocable: true
 when_to_use: "Invoke when a task needs careful reasoning rather than a routine answer — diagnosis, review, root-cause analysis, architecture or strategy decisions, contested claims, high-stakes writing, or output that must satisfy a mechanically checkable constraint (letter bans, word counts, acrostics, strict formats). Also worth applying to simple-looking questions: the Floor check costs three sentences and catches confident template answers. Load the matching domain playbook for long agentic runs, non-trivial code changes, debugging and root-cause investigation, choosing between approaches, system or module design, research syntheses, security-sensitive code, documents with figures or tables, user-facing surfaces, animation or motion graphics, engineering prose (commits, PRs, reviews, docs, prompts), work split across sub-agents or agent runtimes, or finding and invoking a skill."
 category: utilities
-keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fable-5, fable-5-1, constrained-writing, agentic, orchestration, subagents, runtimes, coding, research, security, vision, token-efficiency, skills, motion, animation, engineering-prose, engineering-standards, system-design, debugging, root-cause, solution-design, first-principles, sequential, creative]
+keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fable-5, fable-5-1, constrained-writing, agentic, orchestration, subagents, runtimes, coding, research, security, vision, token-efficiency, skills, motion, animation, engineering-prose, engineering-standards, system-design, debugging, root-cause, solution-design, first-principles, sequential, creative, graph-of-operations, fan-out, goot, branching]
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.5.0"
+  version: "1.6.0"
 ---
 
 # Fable Thinking
@@ -309,6 +309,104 @@ forming automatically:
   fails, fill a quota of options before judging any (creative). Modes generate material;
   the moves still check it. Procedures and budgets: `references/thinking-modes.md`.
 
+## Graph of Operations (when one answer is not enough)
+
+One answer is a sample of size one. On open-ended work — diagnosis, design,
+strategy, contested claims — the risk is not that the model reasons badly but
+that it reasons *confidently in one direction*, and the fluency of that
+direction is mistaken for evidence. The protocol's answer is a graph of
+operations instead of a single chain: **generate → score → attack → prune →
+merge**, with each operation doing one job.
+
+- **GENERATE** a quota of materially different branches (3-5), each from a
+  different *angle* — first principles, mechanism, contrarian, empirical,
+  minimal, systemic, red team, operator — and each stating its move, its
+  mechanism, its evidence and claim type, its cost and risk, and its own
+  weakest link. Fill the quota *before* judging any branch: judgment during
+  generation is what produces five variations of one idea.
+- **SCORE** each branch *in isolation* against a fixed rubric — goal fidelity
+  (.30), mechanism (.25), evidence (.20), risk (.10), cost (.10), novelty
+  (.05) — never against the other branches. The rubric converts "which one do I
+  like" into observable questions, and isolation keeps the branch's author from
+  grading its own style.
+- **ATTACK** the shortlist: kill a branch only for a concrete, checkable
+  reason — wrong mechanism, missing object, violated constraint, fact that
+  does not hold. Style complaints are not kills. If nothing can be killed, that
+  is a finding to report, not a gap to paper over.
+- **PRUNE** to the top K (2 by default). Record what died and why: the rejects
+  are the evidence the space was searched.
+- **MERGE** the survivors: outcome first, then the reasoning that survived,
+  then the weakest link and what is still open. A merge may select and connect;
+  it may not invent, and it may not delete the caveats that made a branch
+  weak.
+- **CHECK** the merged text against the Floor's leftovers — merging is exactly
+  where unused constraints disappear.
+
+**This skill ships a binary that does the mechanical part**: `bin/goot`
+(dependency-free Rust; source and build script in `tools/goot/`). It runs the
+whole graph, keeps the branch bodies out of your transcript, and returns the
+answer, the score table, the attack report, the trace and a deterministic
+leftovers check. The API key, the base URL and the model live in one file
+next to the binary — `bin/goot-config.json` — which the first run creates:
+there are no key flags and no environment variables.
+
+```bash
+goot solve --goal "<end-state>" --ask "<the request>" --branches 5 --keep 2
+goot score --candidate a.md --candidate b.md --goal "<end-state>"   # judge your own
+goot rank --scores scores.json --keep 2                             # prune, no model needed
+goot floor --ask "<the request>" --answer draft.md --strict          # no model needed
+```
+
+`goot rank` is the mechanical half with no model call at all: hand it a
+scores file — from `score --json`, or written by a judge that is not this
+binary — and it normalizes the scores against the rubric, drops the branches
+the red team killed, prunes to the top K, and reports why every other branch
+died. That is how the graph runs when no API key exists: fan out with the
+model you already have, judge with it, and let the binary do the selection.
+
+**Judging from outside the tool.** When the tool has no model of its own, the
+judging can still happen — outside it. You can score the branches yourself,
+with whatever your system gives you: a sub-agent, a child task, a plain model
+call. Which mechanism you have is your business; the tool only needs the
+*result*. What it asks for is a contract, not a particular tool:
+
+| | |
+|---|---|
+| **in** | the goal, the request as asked, one branch, the rubric (`goot rubric` — six questions with their weights) |
+| **out** | JSON: `{"dims": {"goal_fidelity": 0-5, "mechanism": 0-5, "evidence": 0-5, "risk": 0-5, "cost": 0-5, "novelty": 0-5}, "weakest_link": "…", "killer": "…"}` |
+| **shape** | one call per branch; fan out in parallel when your system allows it |
+
+Hand the result over and the tool does the rest — no model call, no key:
+
+```bash
+goot score --candidate a.md --candidate b.md --judge judges.json   # score, no model
+goot rank  --scores scores.json --keep 2 --recompute              # prune, no model
+goot floor --ask "<the request>" --answer draft.md --strict       # leftovers, no model
+```
+
+`--judge` reads a file in the shape `goot score --json` emits:
+`{"judge": "<who judged>", "scores": [{"branch_id": "c1", "dims": {…},
+"source": "LLM_JUDGE", "weakest_link": "…"}]}`. Three rules, and the tool
+holds you to them: **report the six dimensions, not the total** — it does the
+arithmetic (rubric weights → 0-100) and ignores a `total` in the file;
+**never claim a judgement you do not have** — `source: "LLM_JUDGE"` is a claim
+it records but cannot verify, and a file without `source` comes back as
+heuristic rows and a degraded run (exit 3); **every branch must be scored** —
+a missing score, or a score for an unknown branch, is an error (exit 2), never
+a silent drop. When the outside judge ties two branches, the order in the file
+decides who survives: break the tie on purpose, not by accident. Full
+contract: `references/graph-operations.md`.
+
+Report what the tool reported: a `HEURISTIC` score is not a judgement, a
+degraded run is weaker evidence, and the score table's weakest link belongs in
+your delivery. Exit code `3` means the run finished but no judge was
+consulted — degraded evidence, not a clean success; `--allow-degraded` accepts
+it on purpose. If the config file has no `api_key`, or a model call fails, the
+model-backed commands fall back to that offline path on their own;
+`rank`, `floor`, `rubric` and `selftest` never need a key. Full playbook,
+rubric, branch personas and the no-binary fallback:
+`references/graph-operations.md`.
+
 ## Harness Leverage (use what the environment grants)
 
 Portable techniques need only tokens; most runtimes grant more. At the start of a task,
@@ -320,6 +418,10 @@ that inventory as your verification budget. Two rules govern its use:
   compiler, a test run, or a search could settle in seconds is never settled by reasoning
   alone. Manual unit-by-unit verification is the fallback for capability-poor runtimes,
   not a substitute where tools exist.
+- **A shipped tool beats a manual procedure.** This skill ships `bin/goot` (source in
+  `tools/goot/`). When a task matches the graph-of-operations playbook, run the tool instead
+  of hand-rolling the fan-out: it is faster, its scoring is rubric-bound rather than
+  taste-bound, and its branch bodies stay out of the transcript.
 - **Checkable work runs as a loop, not a single pass.** Produce → verify with the
   strongest granted check → repair → re-verify, and keep looping until one complete
   verification of the final artifact comes back clean — or the remaining uncertainty is
@@ -408,6 +510,7 @@ is the deliverable type, not a word in the ask.
 | `references/engineering-standards.md` | Writing or reviewing non-trivial code; any module, service, schema, API, or infrastructure design; design reviews: principles, code standards, system design standards, review checklist. |
 | `references/debugging-root-cause.md` | Any failure, flaky behavior, regression, incident, or recurring bug: reproduce, differential diagnosis, causal chain to the root, fix at the cause's altitude, prove both ways, prevent recurrence. |
 | `references/solution-exploration.md` | Before committing to an approach: criteria first, a real option set, cheapest kill-tests, timeboxed spikes, simplest sufficient choice, legible decision record. |
+| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the bundled `goot` binary that performs the graph mechanically. |
 | `references/research-taste.md` | Investigations, comparisons, literature or market scans, "what is the state of X", any synthesis from many sources. |
 | `references/design-taste.md` | Before writing markup, styles, or component code for anything a human looks at; UX flows, forms, states, accessibility; UI reviews. |
 | `references/motion-taste.md` | Anything that moves: UI transitions and micro-interactions, loading states, animated charts, motion graphics and video sequences, slide builds, code-driven animation; reviews of motion. |

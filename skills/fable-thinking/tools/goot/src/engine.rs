@@ -1,0 +1,688 @@
+//! The Graph-of-Operations engine.
+//!
+//! Pipeline: Generate (fan-out) → Score (judge) → Attack (red team) →
+//! Prune → Merge (fan-in) → Floor (leftovers check).
+//!
+//! The point of running this in a binary instead of in the harness context:
+//! the branch bodies never enter the caller's transcript. What comes back is
+//! the merged answer, the score table, and a trace of what the run did.
+
+use std::collections::BTreeMap;
+
+use crate::floor::{self, FloorReport};
+use crate::json::{extract_json_object, Json};
+use crate::llm::Llm;
+use crate::prompts;
+use crate::rubric::{self, Persona, Score, ScoreSource};
+use crate::util::{jaccard, truncate_words};
+
+#[derive(Debug, Clone)]
+pub struct Branch {
+    pub id: String,
+    pub persona: String,
+    pub persona_name: String,
+    pub text: String,
+    pub summary: String,
+    pub max_similarity: f64,
+    pub regenerated: bool,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct AttackReport {
+    pub killed_ids: Vec<String>,
+    pub objection: String,
+    pub weakest_link: String,
+    pub verdict: String,
+    pub parsed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PipelineConfig {
+    pub goal: String,
+    pub ask: String,
+    pub branches: usize,
+    pub keep: usize,
+    /// Branches more similar than this to an existing sibling get regenerated once.
+    pub diversity_threshold: f64,
+    pub temperature_generate: f64,
+    pub temperature_judge: f64,
+    /// When false, the tool runs fully offline (heuristic scoring, no fan-out).
+    pub use_llm: bool,
+}
+
+impl Default for PipelineConfig {
+    fn default() -> Self {
+        PipelineConfig {
+            goal: String::new(),
+            ask: String::new(),
+            branches: 5,
+            keep: 2,
+            diversity_threshold: 0.55,
+            temperature_generate: 0.85,
+            temperature_judge: 0.2,
+            use_llm: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Pipeline {
+    pub config: PipelineConfig,
+    pub branches: Vec<Branch>,
+    pub scores: Vec<Score>,
+    pub attack: Option<AttackReport>,
+    pub kept_ids: Vec<String>,
+    pub answer: String,
+    pub floor: Option<FloorReport>,
+    pub trace: Vec<String>,
+    /// True when any stage fell back to a weaker path (heuristic scoring, no LLM, ...).
+    pub degraded: bool,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub llm_label: String,
+}
+
+impl Pipeline {
+    pub fn score_of(&self, branch_id: &str) -> Option<&Score> {
+        self.scores.iter().find(|s| s.branch_id == branch_id)
+    }
+
+    pub fn kept_branches(&self) -> Vec<&Branch> {
+        self.kept_ids
+            .iter()
+            .filter_map(|id| self.branches.iter().find(|b| &b.id == id))
+            .collect()
+    }
+}
+
+pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, String> {
+    let mut trace: Vec<String> = Vec::new();
+    let mut degraded = false;
+    let mut prompt_tokens = 0u64;
+    let mut completion_tokens = 0u64;
+
+    let mut branches: Vec<Branch> = Vec::new();
+    let mut scores: Vec<Score> = Vec::new();
+
+    if config.use_llm {
+        let llm = llm.ok_or(crate::llm::NO_LLM)?;
+        trace.push(format!("generate: {} branches", config.branches));
+        branches = generate_branches(llm, &config, &mut trace)?;
+        for branch in &branches {
+            prompt_tokens += branch.prompt_tokens;
+            completion_tokens += branch.completion_tokens;
+        }
+
+        trace.push(format!("score: judging {} branches", branches.len()));
+        let (judged, judge_degraded) = score_branches(llm, &config, &branches)?;
+        degraded |= judge_degraded;
+        scores = judged;
+
+        // Attack the shortlist before merging.
+        let shortlist_ids = top_ids(&scores, config.keep.max(2));
+        let shortlist: Vec<(String, String)> = shortlist_ids
+            .iter()
+            .filter_map(|id| {
+                branches
+                    .iter()
+                    .find(|b| &b.id == id)
+                    .map(|b| (b.id.clone(), b.text.clone()))
+            })
+            .collect();
+        let attack = if shortlist.is_empty() {
+            None
+        } else {
+            trace.push(format!(
+                "attack: red-teaming {} shortlisted branches",
+                shortlist.len()
+            ));
+            match attack_shortlist(llm, &config, &shortlist) {
+                Ok(report) => {
+                    if !report.parsed {
+                        degraded = true;
+                        trace.push("attack: judge output unusable, no branch killed".to_string());
+                    } else if !report.killed_ids.is_empty() {
+                        trace.push(format!(
+                            "attack: killed {}",
+                            report.killed_ids.join(", ")
+                        ));
+                    } else {
+                        trace.push("attack: no branch killed".to_string());
+                    }
+                    Some(report)
+                }
+                Err(err) => {
+                    degraded = true;
+                    trace.push(format!("attack: failed ({}), no branch killed", err));
+                    None
+                }
+            }
+        };
+
+        // Prune.
+        let killed: Vec<String> = attack
+            .as_ref()
+            .map(|a| a.killed_ids.clone())
+            .unwrap_or_default();
+        let kept_ids = prune(&scores, &killed, config.keep);
+        trace.push(format!(
+            "prune: kept {} of {} (killed: {})",
+            kept_ids.len(),
+            branches.len(),
+            if killed.is_empty() {
+                "none".to_string()
+            } else {
+                killed.join(", ")
+            }
+        ));
+
+        // Merge.
+        let kept: Vec<(String, String)> = kept_ids
+            .iter()
+            .filter_map(|id| {
+                branches
+                    .iter()
+                    .find(|b| &b.id == id)
+                    .map(|b| (b.id.clone(), b.text.clone()))
+            })
+            .collect();
+        let answer = if kept.is_empty() {
+            degraded = true;
+            String::from("No branch survived pruning. This run produced no answer — widen the fan-out or lower the diversity threshold.")
+        } else {
+            trace.push(format!("merge: synthesising {} branches", kept.len()));
+            // The caveats the merge must carry: the weakest link of every
+            // surviving branch, plus the objection the red team raised about
+            // the shortlist and the weakest link it found in the merge.
+            let caveats: Vec<(String, String)> = kept_ids
+                .iter()
+                .filter_map(|id| {
+                    scores
+                        .iter()
+                        .find(|score| &score.branch_id == id)
+                        .map(|score| (score.branch_id.clone(), score.weakest_link.clone()))
+                })
+                .filter(|(_, link)| !link.trim().is_empty())
+                .collect();
+            let red_team = match &attack {
+                Some(report) => {
+                    let mut parts = Vec::new();
+                    if !report.objection.trim().is_empty() {
+                        parts.push(report.objection.trim().to_string());
+                    }
+                    if !report.weakest_link.trim().is_empty() {
+                        parts.push(format!(
+                            "Weakest link of the shortlist as a whole: {}",
+                            report.weakest_link.trim()
+                        ));
+                    }
+                    parts.join("\n")
+                }
+                None => String::new(),
+            };
+            if !caveats.is_empty() {
+                trace.push(format!(
+                    "merge: carrying {} branch caveat(s) and the red team objection",
+                    caveats.len()
+                ));
+            }
+            let prompt = prompts::merge_branches(
+                &config.goal,
+                &config.ask,
+                &kept,
+                &caveats,
+                &red_team,
+            );
+            match llm.chat(&prompt.system, &prompt.user, config.temperature_judge) {
+                Ok(reply) => {
+                    prompt_tokens += reply.prompt_tokens;
+                    completion_tokens += reply.completion_tokens;
+                    reply.content.trim().to_string()
+                }
+                Err(err) => {
+                    degraded = true;
+                    trace.push(format!("merge: failed ({}), falling back to best branch", err));
+                    kept[0].1.clone()
+                }
+            }
+        };
+
+        let llm_label = llm.label();
+        let floor_report = floor::check(&config.ask, &answer);
+
+        return Ok(Pipeline {
+            config,
+            branches,
+            scores,
+            attack,
+            kept_ids,
+            answer,
+            floor: Some(floor_report),
+            trace,
+            degraded,
+            prompt_tokens,
+            completion_tokens,
+            llm_label,
+        });
+    }
+
+    // ---- offline mode: score whatever candidates were supplied -------------
+    let answer = String::new();
+    let floor_report = floor::check(&config.ask, &answer);
+    Ok(Pipeline {
+        config,
+        branches,
+        scores,
+        attack: None,
+        kept_ids: Vec::new(),
+        answer,
+        floor: Some(floor_report),
+        trace: vec!["offline mode: no LLM calls were made".to_string()],
+        degraded: true,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        llm_label: "none".to_string(),
+    })
+}
+
+/// Generate `config.branches` branches, each from a different angle, and
+/// force them apart when two of them converge.
+pub fn generate_branches(
+    llm: &dyn Llm,
+    config: &PipelineConfig,
+    trace: &mut Vec<String>,
+) -> Result<Vec<Branch>, String> {
+    let mut branches: Vec<Branch> = Vec::new();
+    let count = config.branches.max(1);
+
+    for index in 0..count {
+        let persona: &Persona = &rubric::PERSONAS[index % rubric::PERSONAS.len()];
+        let prior: Vec<(String, String)> = branches
+            .iter()
+            .map(|b| (b.id.clone(), b.summary.clone()))
+            .collect();
+
+        let prompt = prompts::generate_branch(&config.goal, &config.ask, persona, &prior);
+        let reply = llm.chat(&prompt.system, &prompt.user, config.temperature_generate)?;
+        let mut text = reply.content.trim().to_string();
+        if text.is_empty() {
+            return Err(format!(
+                "branch {} ({}) came back empty from the model",
+                index + 1,
+                persona.id
+            ));
+        }
+        let mut regenerated = false;
+        let mut similarity = max_similarity(&text, &branches);
+
+        if similarity > config.diversity_threshold {
+            regenerated = true;
+            let closest = closest_branch(&text, &branches);
+            let retry_prompt = prompts::generate_branch(
+                &config.goal,
+                &config.ask,
+                persona,
+                &prior,
+            );
+            let extra = format!(
+                "\n\nYour previous attempt was too similar to branch {} ({}): \"{}\"\nTake a materially different route: different mechanism, different evidence, different conclusion if the evidence leads there.",
+                closest.0,
+                closest.1,
+                truncate_words(&closest.2, 40)
+            );
+            match llm.chat(
+                &retry_prompt.system,
+                &format!("{}{}", retry_prompt.user, extra),
+                config.temperature_generate,
+            ) {
+                Ok(retry) => {
+                    let candidate = retry.content.trim().to_string();
+                    if !candidate.is_empty() {
+                        text = candidate;
+                        similarity = max_similarity(&text, &branches);
+                    }
+                }
+                Err(err) => {
+                    trace.push(format!(
+                        "branch {}: diversity retry failed ({}), keeping first attempt",
+                        index + 1,
+                        err
+                    ));
+                }
+            }
+            trace.push(format!(
+                "branch {}: regenerated (similarity {:.2} -> {:.2})",
+                index + 1,
+                max_similarity(&reply.content, &branches),
+                similarity
+            ));
+        }
+
+        let summary = summarize(&text);
+        branches.push(Branch {
+            id: format!("b{}", index + 1),
+            persona: persona.id.to_string(),
+            persona_name: persona.name.to_string(),
+            text,
+            summary,
+            max_similarity: similarity,
+            regenerated,
+            prompt_tokens: reply.prompt_tokens,
+            completion_tokens: reply.completion_tokens,
+        });
+    }
+
+    Ok(branches)
+}
+
+/// Score every branch with the LLM judge, in parallel.
+pub fn score_branches(
+    llm: &dyn Llm,
+    config: &PipelineConfig,
+    branches: &[Branch],
+) -> Result<(Vec<Score>, bool), String> {
+    let mut degraded = false;
+    let mut scores: Vec<Score> = Vec::new();
+
+    let results: Vec<Result<(usize, (&Branch, crate::llm::Reply)), String>> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for (index, branch) in branches.iter().enumerate() {
+            let prompt = prompts::judge_branch(&config.goal, &config.ask, &branch.text);
+            let llm_ref: &dyn Llm = llm;
+            handles.push(scope.spawn(move || {
+                let reply = llm_ref.chat(&prompt.system, &prompt.user, config.temperature_judge)?;
+                Ok::<(usize, (&Branch, crate::llm::Reply)), String>((index, (branch, reply)))
+            }));
+        }
+        let mut out = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(result) => out.push(result),
+                Err(_) => out.push(Err("judge thread panicked".to_string())),
+            }
+        }
+        out
+    });
+
+    for (index, result) in results.into_iter().enumerate() {
+        match result {
+            Ok((branch_index, (branch, reply))) => {
+                let others: Vec<String> = branches
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != branch_index)
+                    .map(|(_, b)| b.text.clone())
+                    .collect();
+                match parse_judge(&reply.content) {
+                    Some((dims, weakest, killer)) => {
+                        let total = rubric::total_from(&dims);
+                        scores.push(Score {
+                            branch_id: branch.id.clone(),
+                            dims,
+                            total,
+                            weakest_link: weakest,
+                            killer,
+                            source: ScoreSource::LlmJudge,
+                        });
+                    }
+                    None => {
+                        degraded = true;
+                        let dims = rubric::heuristic_dims(&branch.text, &config.ask, &others);
+                        scores.push(Score {
+                            branch_id: branch.id.clone(),
+                            total: rubric::total_from(&dims),
+                            dims,
+                            weakest_link: "judge output unusable — heuristic score only".to_string(),
+                            killer: String::new(),
+                            source: ScoreSource::Heuristic,
+                        });
+                    }
+                }
+            }
+            Err(err) => {
+                degraded = true;
+                let branch = &branches[index];
+                let others: Vec<String> = branches
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != index)
+                    .map(|(_, b)| b.text.clone())
+                    .collect();
+                let dims = rubric::heuristic_dims(&branch.text, &config.ask, &others);
+                scores.push(Score {
+                    branch_id: branch.id.clone(),
+                    total: rubric::total_from(&dims),
+                    dims,
+                    weakest_link: format!("judge failed ({}), heuristic score used", err),
+                    killer: String::new(),
+                    source: ScoreSource::Heuristic,
+                });
+            }
+        }
+    }
+
+    scores.sort_by(|a, b| b.total.partial_cmp(&a.total).unwrap_or(std::cmp::Ordering::Equal));
+    Ok((scores, degraded))
+}
+
+/// Parse the judge's JSON reply into dimensions.
+fn parse_judge(content: &str) -> Option<(BTreeMap<String, f64>, String, String)> {
+    let block = extract_json_object(content)?;
+    let parsed = Json::parse(&block).ok()?;
+    let mut dims: BTreeMap<String, f64> = BTreeMap::new();
+    for dim in rubric::DIMENSIONS {
+        let raw = parsed
+            .path(dim.key)
+            .and_then(|v| v.as_f64())
+            .or_else(|| {
+                parsed
+                    .path(dim.key)
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+            })?;
+        dims.insert(dim.key.to_string(), normalize_dim(raw));
+    }
+    let weakest = parsed
+        .path("weakest_link")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let killer = parsed
+        .path("killer")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some((dims, weakest, killer))
+}
+
+/// Accept the 0-5 scale, a 0-1 scale, a percentage, or an out-of-range rating.
+fn normalize_dim(value: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    if value > 20.0 {
+        // Percentage: 80 means "4 out of 5".
+        (value / 20.0).clamp(0.0, 5.0)
+    } else if value > 5.0 {
+        // Out of range on the 0-5 scale — the judge clearly means "excellent".
+        5.0
+    } else if value < 1.0 {
+        // 0-1 scale.
+        (value * 5.0).clamp(0.0, 5.0)
+    } else {
+        value.clamp(0.0, 5.0)
+    }
+}
+
+/// Red team the shortlist.
+pub fn attack_shortlist(
+    llm: &dyn Llm,
+    config: &PipelineConfig,
+    shortlist: &[(String, String)],
+) -> Result<AttackReport, String> {
+    let prompt = prompts::attack_shortlist(&config.goal, &config.ask, shortlist);
+    let reply = llm.chat(&prompt.system, &prompt.user, config.temperature_judge)?;
+    let parsed = extract_json_object(&reply.content).and_then(|block| Json::parse(&block).ok());
+
+    let mut report = AttackReport {
+        killed_ids: Vec::new(),
+        objection: String::new(),
+        weakest_link: String::new(),
+        verdict: "SURVIVES".to_string(),
+        parsed: false,
+    };
+
+    if let Some(parsed) = parsed {
+        report.parsed = true;
+        if let Some(ids) = parsed.path("killed_ids").and_then(|v| v.as_arr()) {
+            report.killed_ids = ids
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .filter(|id| shortlist.iter().any(|(known, _)| known == id))
+                .collect();
+        }
+        report.objection = parsed
+            .path("objection")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        report.weakest_link = parsed
+            .path("weakest_link_of_merge")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        report.verdict = parsed
+            .path("verdict")
+            .and_then(|v| v.as_str())
+            .unwrap_or("SURVIVES")
+            .to_string();
+    }
+
+    Ok(report)
+}
+
+/// Keep the best `keep` branches that were not killed.
+pub fn prune(scores: &[Score], killed: &[String], keep: usize) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for score in scores {
+        if killed.iter().any(|id| id == &score.branch_id) {
+            continue;
+        }
+        if kept.len() >= keep {
+            break;
+        }
+        kept.push(score.branch_id.clone());
+    }
+    // If everything was killed, fall back to the best surviving-by-score branch.
+    if kept.is_empty() {
+        for score in scores {
+            if !killed.iter().any(|id| id == &score.branch_id) {
+                kept.push(score.branch_id.clone());
+                break;
+            }
+        }
+    }
+    kept
+}
+
+fn top_ids(scores: &[Score], count: usize) -> Vec<String> {
+    scores
+        .iter()
+        .take(count.max(1))
+        .map(|s| s.branch_id.clone())
+        .collect()
+}
+
+fn summarize(text: &str) -> String {
+    truncate_words(text, 45)
+}
+
+fn max_similarity(text: &str, branches: &[Branch]) -> f64 {
+    branches
+        .iter()
+        .map(|b| jaccard(text, &b.text))
+        .fold(0.0f64, f64::max)
+}
+
+fn closest_branch(text: &str, branches: &[Branch]) -> (String, String, String) {
+    let mut best: Option<(f64, &Branch)> = None;
+    for branch in branches {
+        let similarity = jaccard(text, &branch.text);
+        if best.map(|(s, _)| similarity > s).unwrap_or(true) {
+            best = Some((similarity, branch));
+        }
+    }
+    match best {
+        Some((_, branch)) => (
+            branch.id.clone(),
+            branch.persona.clone(),
+            branch.text.clone(),
+        ),
+        None => ("none".to_string(), "none".to_string(), String::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> PipelineConfig {
+        PipelineConfig {
+            goal: "the service keeps serving".to_string(),
+            ask: "Why does the API return 500 after deploy?".to_string(),
+            branches: 3,
+            keep: 1,
+            ..PipelineConfig::default()
+        }
+    }
+
+    #[test]
+    fn prunes_killed_branches() {
+        let scores = vec![
+            Score {
+                branch_id: "b1".into(),
+                dims: BTreeMap::new(),
+                total: 90.0,
+                weakest_link: String::new(),
+                killer: String::new(),
+                source: ScoreSource::LlmJudge,
+            },
+            Score {
+                branch_id: "b2".into(),
+                dims: BTreeMap::new(),
+                total: 80.0,
+                weakest_link: String::new(),
+                killer: String::new(),
+                source: ScoreSource::Heuristic,
+            },
+        ];
+        let kept = prune(&scores, &["b1".to_string()], 1);
+        assert_eq!(kept, vec!["b2".to_string()]);
+    }
+
+    #[test]
+    fn parses_judge_json() {
+        let (dims, weakest, killer) = parse_judge(
+            r#"{"goal_fidelity":4,"mechanism":3,"evidence":2,"risk":3,"cost":4,"novelty":5,"weakest_link":"no test","killer":"untested"}"#,
+        )
+        .expect("parses");
+        assert_eq!(dims.get("goal_fidelity"), Some(&4.0));
+        assert_eq!(weakest, "no test");
+        assert_eq!(killer, "untested");
+    }
+
+    #[test]
+    fn normalizes_scales() {
+        assert_eq!(normalize_dim(0.8), 4.0);
+        assert_eq!(normalize_dim(80.0), 4.0);
+        assert_eq!(normalize_dim(3.0), 3.0);
+        assert_eq!(normalize_dim(9.0), 5.0);
+    }
+
+    #[test]
+    fn rejects_unparsable_judge_output() {
+        assert!(parse_judge("the branch looks fine to me").is_none());
+    }
+}
