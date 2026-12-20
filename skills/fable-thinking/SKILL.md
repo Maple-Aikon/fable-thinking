@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # Fable Thinking
@@ -353,21 +353,37 @@ there are no key flags and no environment variables.
 ```bash
 goot solve --goal "<end-state>" --ask "<the request>" --branches 5 --keep 2
 goot graph --goal "<end-state>" --ask "<the request>" --depth 2 --beam 2  # deeper search
+goot graph --goal "<end-state>" --ask "<the request>" --explain-shape   # what shape did it take?
 goot score --candidate a.md --candidate b.md --goal "<end-state>"   # judge your own
 goot rank --scores scores.json --keep 2                             # prune, no model needed
 goot floor --ask "<the request>" --answer draft.md --strict          # no model needed
 ```
 
-**Two shapes of search.** `solve` is a star: N independent branches, judged,
-killed, pruned, merged. `graph` is a DAG: nodes are partial solutions, edges
-are operations (`GENERATE` a different route, `ENHANCE` the same route with
-its weakness repaired, `AGGREGATE` two routes merged into one node — the edge
-a tree cannot have), and the search walks it breadth-first with a beam. Use
-`solve` when one branch is probably right; use `graph` when the work has
-stages, when the first attempt is usually wrong, or when two routes have to
-be reconciled. `graph` costs roughly twice as much as `solve` and writes
-`graph.json`, `graph.dot` and `graph.md` next to the answer — the search
-itself stays in the binary.
+**Two shapes of search — pick one deliberately.** `solve` is a star: N
+independent branches, judged, killed, pruned, merged. `graph` is a DAG: nodes
+are partial solutions, edges are operations (`GENERATE` a different route,
+`ENHANCE` the same route with its weakness repaired, `AGGREGATE` two routes
+merged into one node — the edge a tree cannot have), and the search walks it
+breadth-first with a beam.
+
+| the work looks like | use | why |
+|---|---|---|
+| one route is probably right, and you want a second opinion on the mechanism | `solve` | five independent readings, one merge — cheap, and easy to read |
+| the first attempt is usually wrong and the failure mode is still unknown | `graph` | a child node repairs its parent's named weakness instead of starting over |
+| the answer has stages that depend on each other | `graph` | the levels are the stages; a fan-out cannot sequence them |
+| two routes have to be reconciled into one | `graph` | only the `AGGREGATE` edge merges two parents into one node |
+| the space is wide and you want breadth cheaply | `solve` | one level, N branches, one merge |
+
+`graph` costs roughly twice as much as `solve` and writes `graph.json`,
+`graph.dot` and `graph.md` next to the answer — the search itself stays in
+the binary.
+
+**Check the shape you actually got.** `--explain-shape` reports what the run
+did: the topology (`STAR` or `DAG`), the levels and their widths, the edge
+mix, what the red team killed, what it cost. A `graph` run whose merge never
+fired is a star wearing a DAG's clothes — the report says *collapsed to a
+STAR*, and the extra price bought a fan-out. Read that verdict before you
+describe the run as a graph search.
 
 `goot rank` is the mechanical half with no model call at all: hand it a
 scores file — from `score --json`, or written by a judge that is not this

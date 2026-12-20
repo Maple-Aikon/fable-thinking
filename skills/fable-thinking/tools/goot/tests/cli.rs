@@ -469,3 +469,45 @@ fn judge_and_no_llm_contradict_each_other() {
     );
     assert_eq!(code, 2);
 }
+
+#[test]
+fn the_shape_report_is_in_the_json_only_when_asked_for() {
+    let config = goot::engine::PipelineConfig {
+        goal: "the report is written".to_string(),
+        ask: "the report is written".to_string(),
+        branches: 3,
+        keep: 1,
+        use_llm: false,
+        ..goot::engine::PipelineConfig::default()
+    };
+    let pipeline = goot::engine::run(None, config).expect("the offline run works");
+
+    let plain = goot::cli::pipeline_result_json(&pipeline, false);
+    assert!(
+        plain.get("shape").is_none(),
+        "the document must not grow a shape unless it was asked for"
+    );
+
+    let with_shape = goot::cli::pipeline_result_json(&pipeline, true);
+    let shape = with_shape.get("shape").expect("the shape is attached");
+    assert_eq!(shape.get("kind").and_then(|v| v.as_str()), Some("star"));
+    assert_eq!(shape.get("levels").and_then(|v| v.as_f64()), Some(1.0));
+    assert_eq!(shape.get("edges").and_then(|v| v.as_f64()), Some(0.0));
+    assert_eq!(shape.get("source").and_then(|v| v.as_str()), Some("fanout"));
+}
+
+#[test]
+fn the_shape_flag_is_accepted_by_the_search_commands() {
+    // No model configured: the run stops at the model, but the flag itself
+    // must not be what stops it.
+    let code = run(
+        vec![
+            "solve".to_string(),
+            "--goal".to_string(),
+            "the report is written".to_string(),
+            "--explain-shape".to_string(),
+        ],
+        &ready_config("explain-shape-cfg"),
+    );
+    assert_eq!(code, 2, "without a model the command stops at the model");
+}

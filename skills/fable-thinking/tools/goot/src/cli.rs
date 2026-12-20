@@ -11,6 +11,7 @@ use crate::graph;
 use crate::json::Json;
 use crate::llm::{ClosureLlm, CurlLlm, Llm, Reply};
 use crate::rubric::{self, Score, ScoreSource};
+use crate::shape;
 
 pub fn usage() -> String {
     format!(
@@ -59,6 +60,13 @@ GRAPH OPTIONS (goot graph)\n\
   --no-aggregate           Never merge two parents into one node.\n\
   --max-calls <n>          Hard cap on model calls (default 32).\n\
   --strategy <name>        solve: 'fanout' (default) or 'graph'.\n\
+\n\
+SHAPE OPTIONS\n\
+  --explain-shape         Report the shape of the search that ran: topology\n\
+                           (STAR or DAG), the levels and their widths, the\n\
+                           edge mix, what was killed, what it cost. A 'graph'\n\
+                           run that never merged is a STAR: the report says so\n\
+                           instead of implying a DAG was searched.\n\
 \n\
 CONFIG\n\
   The API key, the base URL and the model live in one file, next to the binary:\n\
@@ -129,6 +137,10 @@ struct Options {
     max_calls: Option<usize>,
     /// "fanout" (the default) or "graph" (the Graph-of-Thought search).
     strategy: String,
+    /// Report the shape of the search that ran: topology, levels, the edge
+    /// mix, what was killed, what it cost -- and whether a DAG search
+    /// collapsed into a star.
+    explain_shape: bool,
 }
 
 impl Default for Options {
@@ -161,6 +173,7 @@ impl Default for Options {
             aggregate: true,
             max_calls: None,
             strategy: "fanout".to_string(),
+            explain_shape: false,
         }
     }
 }
@@ -384,6 +397,7 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                     options.strategy = v.trim().to_lowercase();
                 }
             }
+            "--explain-shape" => options.explain_shape = true,
             "--json" => options.json = true,
             "--out" => {
                 if let Some(v) = take_value("--out", &mut index) {
@@ -548,9 +562,34 @@ version of this search.",
     0
 }
 
+/// The machine-readable result of a graph search. `--explain-shape` adds
+/// the shape report to it; without the flag the document is exactly what it
+/// always was.
+pub fn graph_result_json(run: &graph::GraphRun, explain_shape: bool) -> Json {
+    let mut root = run.to_json();
+    if explain_shape {
+        root.insert("shape", shape::of_graph(run).to_json());
+    }
+    root
+}
+
+/// The machine-readable result of a fan-out. `--explain-shape` adds the
+/// shape report to it; without the flag the document is exactly what it
+/// always was.
+pub fn pipeline_result_json(pipeline: &Pipeline, explain_shape: bool) -> Json {
+    let mut root = pipeline_json(pipeline);
+    if explain_shape {
+        root.insert("shape", shape::of_pipeline(pipeline).to_json());
+    }
+    root
+}
+
 fn emit_graph(run: &graph::GraphRun, options: &Options) {
     if options.json {
-        println!("{}", run.to_json().to_json_string());
+        println!(
+            "{}",
+            graph_result_json(run, options.explain_shape).to_json_string()
+        );
     } else {
         println!("{}", run.answer);
         eprintln!();
@@ -574,6 +613,12 @@ fn emit_graph(run: &graph::GraphRun, options: &Options) {
             run.completion_tokens,
             run.prompt_tokens + run.completion_tokens
         );
+        if options.explain_shape {
+            eprintln!("  --- shape ---");
+            for line in shape::of_graph(run).lines() {
+                eprintln!("    {}", line);
+            }
+        }
         if let Some(report) = &run.floor {
             eprintln!("  {}", report);
         }
@@ -1205,6 +1250,38 @@ fn cmd_selftest(_options: &Options) -> i32 {
     );
     check(&mut failures, "run was not degraded", !pipeline.degraded);
 
+    // --- phase 1b: the shape of that search ---------------------------------
+    // The fan-out is a star. --explain-shape has to say so instead of
+    // implying a graph was searched.
+    let fanout = shape::of_pipeline(&pipeline);
+    check(
+        &mut failures,
+        "the fan-out reports a star shape",
+        fanout.kind == shape::Kind::Star && fanout.levels == 1 && fanout.edges == 0,
+    );
+    check(
+        &mut failures,
+        "the fan-out counts the branch the red team killed",
+        fanout.killed
+            == pipeline
+                .attack
+                .as_ref()
+                .map(|a| a.killed_ids.len())
+                .unwrap_or(0),
+    );
+    check(
+        &mut failures,
+        "the shape report names the topology",
+        fanout
+            .lines()
+            .iter()
+            .any(|line| line.contains("topology: STAR")),
+    );
+    println!("--- shape: the fan-out above ---");
+    for line in fanout.lines() {
+        println!("  {}", line);
+    }
+
     // --- phase 2: duplicate branches must trigger a diversity retry ---------
     let dup = ClosureLlm::new("duplicate", |system, _user, _temp| {
         if system.contains("strict evaluator") {
@@ -1366,6 +1443,31 @@ fn cmd_selftest(_options: &Options) -> i32 {
                 run.answer.contains("MERGED"),
             );
             check(&mut failures, "the graph run was not degraded", !run.degraded);
+
+            // The shape report: this search really was a DAG, with the merge
+            // edges a tree cannot have.
+            let dag = shape::of_graph(&run);
+            check(
+                &mut failures,
+                "the graph run reports a DAG shape",
+                dag.kind == shape::Kind::Dag && dag.merge_nodes > 0,
+            );
+            check(
+                &mut failures,
+                "the shape report counts the levels and the calls",
+                dag.levels >= 2 && dag.calls.is_some(),
+            );
+            check(
+                &mut failures,
+                "the shape report counts the merge edges",
+                dag.ops
+                    .iter()
+                    .any(|(label, count)| *label == "AGGREGATE" && *count > 0),
+            );
+            println!("--- shape: the graph run above ---");
+            for line in dag.lines() {
+                println!("  {}", line);
+            }
         }
         Err(err) => check(
             &mut failures,
@@ -1523,7 +1625,10 @@ fn print_score_table(scores: &[Score], branches: &[Branch], degraded: bool) {
 
 fn emit_pipeline(pipeline: &Pipeline, options: &Options) {
     if options.json {
-        println!("{}", pipeline_json(pipeline).to_json_string());
+        println!(
+            "{}",
+            pipeline_result_json(pipeline, options.explain_shape).to_json_string()
+        );
     } else {
         println!("{}", pipeline.answer);
         eprintln!();
@@ -1544,6 +1649,12 @@ fn emit_pipeline(pipeline: &Pipeline, options: &Options) {
             pipeline.completion_tokens,
             pipeline.prompt_tokens + pipeline.completion_tokens
         );
+        if options.explain_shape {
+            eprintln!("  --- shape ---");
+            for line in shape::of_pipeline(pipeline).lines() {
+                eprintln!("    {}", line);
+            }
+        }
         if let Some(report) = &pipeline.floor {
             eprintln!("  {}", report);
         }

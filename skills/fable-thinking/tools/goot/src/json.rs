@@ -33,6 +33,21 @@ impl Json {
         Json::Arr(items)
     }
 
+    /// Insert a key into an object, replacing an existing value. Other
+    /// values are left alone: a shape report is added to a result, never
+    /// spliced into it.
+    pub fn insert(&mut self, key: &str, value: Json) {
+        if let Json::Obj(fields) = self {
+            for (k, v) in fields.iter_mut() {
+                if k == key {
+                    *v = value;
+                    return;
+                }
+            }
+            fields.push((key.to_string(), value));
+        }
+    }
+
     pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Obj(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),

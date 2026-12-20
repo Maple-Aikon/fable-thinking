@@ -18,6 +18,7 @@ The point of running it as a binary rather than as prose in the agent's head:
 ```
 goot solve --goal "<end-state>" [--ask "<the request>"] [--branches 5] [--keep 2]
 goot graph --goal "<end-state>" [--ask "<the request>"] [--depth 2] [--beam 2]
+goot graph --goal "<end-state>" --ask "<the request>" --explain-shape  # what shape did it take?
 goot score --candidate answer1.md --candidate answer2.md --goal "<end-state>"
 goot merge --candidate answer1.md --candidate answer2.md --goal "<end-state>"
 goot rank  --scores scores.json [--keep 2] [--killed b3,b4]   # no model call
@@ -43,6 +44,11 @@ Run `goot --help` for the full option list.
 is usually wrong, or when two routes have to be reconciled. Its nodes are
 partial solutions; the red team's kill applies to a node *and everything
 below it*, because a child of a killed parent inherits the flaw.
+
+`--explain-shape` reports the shape the run actually took: the topology
+(`STAR` or `DAG`), the levels and their widths, the edge mix, what was
+killed, what it cost. A `graph` run that never merged is a star wearing a
+DAG's clothes, and the report says so instead of implying a DAG was searched.
 
 ```bash
 goot graph --goal "<the end-state>" --ask "<the request>" \
@@ -177,11 +183,12 @@ dependencies, so this needs no network access.
 | `src/judge.rs` | judge files: scores produced outside this binary |
 | `src/rank.rs` | offline ranking: parse a scores file, normalize, prune to top-K |
 | `src/floor.rs` | deterministic leftovers check (the Floor's third check) |
+| `src/shape.rs` | the shape of a search: topology, levels, edge mix, the verdict |
 | `src/cli.rs` | command-line surface |
 
 ## Tests
 
 ```bash
-cargo test        # 89 tests: parser, rubric, prompts, engine, graph, rank, judge, config, CLI
+cargo test        # 96 tests: parser, rubric, prompts, engine, graph, shape, rank, judge, config, CLI
 cargo run -- selftest   # end-to-end run against a built-in fake model
 ```

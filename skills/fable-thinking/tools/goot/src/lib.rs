@@ -11,6 +11,7 @@ pub mod llm;
 pub mod prompts;
 pub mod rank;
 pub mod rubric;
+pub mod shape;
 pub mod util;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

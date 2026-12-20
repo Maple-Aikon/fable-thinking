@@ -230,6 +230,7 @@ goot solve --strategy graph --goal "<the end-state>"
 | `--aggregate` | on | Create `AGGREGATE` nodes — a node with two parents. |
 | `--no-aggregate` | — | Never merge two parents into one node. |
 | `--max-calls <n>` | 32 | Hard cap on model calls. The search stops at the cap and says so. |
+| `--explain-shape` | — | Report the shape the search actually took: topology, levels, widths, edge mix, kills, cost. |
 
 **What comes back.** `--out DIR` writes `answer.md`, `graph.json` (nodes,
 edges, levels, scores, kills), `graph.dot` (Graphviz source — `dot -Tsvg
@@ -249,6 +250,22 @@ work has stages, when the first attempt is usually wrong, or when the answer
 needs two routes reconciled. Do not use it to look thorough: the artifacts
 show the search, and a deeper search of a shallow question is still a shallow
 question.
+
+**Reading the shape of a run.** `--explain-shape` reports the shape the
+search actually took, not the shape it was asked for:
+
+```
+topology: DAG · levels: 2 · width: 4 → 5
+nodes: 9 (killed 0) · edges: 6 — GENERATE 2 · ENHANCE 2 · AGGREGATE 2
+final: n5
+verdict: a real DAG — 1 merge node(s) reconciled routes, which a tree cannot do
+cost: 22 model calls · 192 prompt + 279 completion = 471 tokens
+```
+
+`STAR` is the design of `solve` and a warning for `graph`: the merge never
+fired, so the DAG's price bought a fan-out. Widen `--beam`, add `--roots`, go
+deeper — or accept that this question only ever needed `solve`. With `--json`
+the same report arrives as a `shape` object inside the result document.
 
 **Honest limits.** The red team's kill applies to a node *and everything
 below it* — a child of a killed parent inherits the flaw. An `AGGREGATE` node
