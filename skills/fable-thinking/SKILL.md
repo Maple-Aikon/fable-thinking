@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.10.0"
+  version: "1.10.1"
 ---
 
 # Fable Thinking
@@ -430,14 +430,18 @@ goot floor --ask "<the request>" --answer draft.md --strict       # leftovers, n
 
 `--judge` reads a file in the shape `goot score --json` emits:
 `{"judge": "<who judged>", "scores": [{"branch_id": "c1", "dims": {…},
-"source": "LLM_JUDGE", "weakest_link": "…"}]}`. Three rules, and the tool
+"source": "LLM_JUDGE", "weakest_link": "…"}]}`. Four rules, and the tool
 holds you to them: **report the six dimensions, not the total** — it does the
 arithmetic (rubric weights → 0-100) and ignores a `total` in the file;
 **never claim a judgement you do not have** — `source: "LLM_JUDGE"` is a claim
 it records but cannot verify, and a file without `source` comes back as
 heuristic rows and a degraded run (exit 3); **every branch must be scored** —
 a missing score, or a score for an unknown branch, is an error (exit 2), never
-a silent drop. When the outside judge ties two branches, the order in the file
+a silent drop; **spell the six dimensions exactly** — `goal_fidelity`,
+`mechanism`, `evidence`, `risk`, `cost`, `novelty` — an unknown key
+(`goal`) or a missing dimension is an error (exit 2), not a silent zero on the
+heaviest dimension, and a file that mixes the 0-5 and the 0-100 scale is an
+error too. When the outside judge ties two branches, the order in the file
 decides who survives: break the tie on purpose, not by accident. Full
 contract: `references/graph-operations.md`.
 

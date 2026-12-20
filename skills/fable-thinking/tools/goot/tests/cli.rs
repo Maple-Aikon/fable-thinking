@@ -80,6 +80,43 @@ fn rubric_command_succeeds() {
 }
 
 #[test]
+fn the_floor_check_runs_on_the_first_run() {
+    // No config file yet: the Floor check needs no key, so it must still run.
+    // Stopping here would exit 0 without checking — which looks like a pass.
+    let dir = temp_dir("floor-first-run");
+    let config_path = dir.join("goot-config.json");
+    assert!(!config_path.exists());
+    let answer_path = dir.join("answer.txt");
+    fs::write(&answer_path, "Moved the files to the backup.").unwrap();
+
+    let code = run(
+        vec![
+            "floor".to_string(),
+            "--ask".to_string(),
+            "Move 12 files to the backup in 5 minutes".to_string(),
+            "--answer".to_string(),
+            answer_path.to_str().unwrap().to_string(),
+            "--strict".to_string(),
+        ],
+        &config_path,
+    );
+    assert_eq!(code, 1, "the first run must still check, and report leftovers");
+    assert!(config_path.exists(), "the config file must be created");
+}
+
+#[test]
+fn a_model_backed_command_still_stops_on_the_first_run() {
+    let dir = temp_dir("solve-first-run");
+    let config_path = dir.join("goot-config.json");
+    let code = run(
+        vec!["solve".to_string(), "--goal".to_string(), "x".to_string()],
+        &config_path,
+    );
+    assert_eq!(code, 0, "the first run is not an error");
+    assert!(config_path.exists());
+}
+
+#[test]
 fn selftest_command_succeeds() {
     assert_eq!(
         run(vec!["selftest".to_string()], &ready_config("selftest-cfg")),

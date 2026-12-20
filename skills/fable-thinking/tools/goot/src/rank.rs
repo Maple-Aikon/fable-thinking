@@ -10,8 +10,6 @@
 //! file, normalizes it, and prints the kept set with the reasons for every
 //! drop. It never claims a score was judged unless the file says so.
 
-use std::collections::BTreeMap;
-
 use crate::json::Json;
 use crate::rubric::{self, Score, ScoreSource};
 
@@ -91,23 +89,17 @@ fn parse_score(value: &Json, index: usize, notes: &mut ParseNotes) -> Result<Sco
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("score #{} has no 'branch_id'", index + 1))?;
 
-    let mut dims = read_dims(value);
+    let mut dims = rubric::read_dims(value).map_err(|err| format!("score '{}': {}", branch_id, err))?;
     if dims.is_empty() {
         return Err(format!(
             "score '{}' has neither 'dims' nor dimension values",
             branch_id
         ));
     }
-    if dims.values().any(|v| *v > 5.0) {
-        // The rubric scores 0..5 per dimension; a file that reports more is
-        // using a percentage scale. Rescale instead of silently clamping.
-        for value in dims.values_mut() {
-            *value = (*value * 0.05).clamp(0.0, 5.0);
-        }
+    // The rubric scores 0..5 per dimension; a file that reports more is
+    // using a percentage scale. Rescale instead of silently clamping.
+    if rubric::normalize_dims(&mut dims)? {
         notes.rescaled = true;
-    }
-    for value in dims.values_mut() {
-        *value = value.clamp(0.0, 5.0);
     }
 
     let total = match value.get("total").and_then(|v| v.as_f64()) {
@@ -155,27 +147,6 @@ fn parse_score(value: &Json, index: usize, notes: &mut ParseNotes) -> Result<Sco
     })
 }
 
-/// Read the dimension values: either a nested `dims` object, or the six
-/// rubric keys sitting at the top level (the shape a judge usually returns).
-fn read_dims(value: &Json) -> BTreeMap<String, f64> {
-    let mut dims: BTreeMap<String, f64> = BTreeMap::new();
-    if let Some(Json::Obj(fields)) = value.get("dims") {
-        for (key, raw) in fields {
-            if let Some(number) = raw.as_f64() {
-                dims.insert(key.clone(), number);
-            }
-        }
-    }
-    if dims.is_empty() {
-        for dim in rubric::DIMENSIONS {
-            if let Some(number) = value.get(dim.key).and_then(|v| v.as_f64()) {
-                dims.insert(dim.key.to_string(), number);
-            }
-        }
-    }
-    dims
-}
-
 /// Prune to the top `keep` branches, honouring the branches the red team
 /// killed. Deterministic: the same scores always produce the same kept set.
 pub fn rank(scores: &[Score], killed: &[String], keep: usize) -> RankResult {
@@ -212,6 +183,7 @@ pub fn rank(scores: &[Score], killed: &[String], keep: usize) -> RankResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn score(id: &str, total: f64, source: ScoreSource) -> Score {
         let mut dims = BTreeMap::new();
@@ -306,5 +278,29 @@ mod tests {
         let raw = r#"[{"branch_id":"c1"}]"#;
         let root = Json::parse(raw).unwrap();
         assert!(parse_scores(&root).is_err());
+    }
+
+    #[test]
+    fn an_unknown_dimension_is_an_error_not_a_silent_zero() {
+        let raw = r#"[{"branch_id":"c1","dims":{"goal":4,"mechanism":3,"evidence":3,"risk":2,"cost":4,"novelty":3}}]"#;
+        let root = Json::parse(raw).unwrap();
+        let err = parse_scores(&root).unwrap_err();
+        assert!(err.contains("goal"), "the error must name the key: {}", err);
+    }
+
+    #[test]
+    fn a_missing_dimension_is_an_error_not_a_silent_zero() {
+        let raw = r#"[{"branch_id":"c1","dims":{"goal_fidelity":4,"mechanism":3,"evidence":3}}]"#;
+        let root = Json::parse(raw).unwrap();
+        let err = parse_scores(&root).unwrap_err();
+        assert!(err.contains("missing dimension"), "unexpected error: {}", err);
+    }
+
+    #[test]
+    fn a_file_that_mixes_scales_is_an_error() {
+        let raw = r#"[{"branch_id":"c1","dims":{"goal_fidelity":90,"mechanism":4,"evidence":4,"risk":2,"cost":4,"novelty":3}}]"#;
+        let root = Json::parse(raw).unwrap();
+        let err = parse_scores(&root).unwrap_err();
+        assert!(err.contains("scale"), "unexpected error: {}", err);
     }
 }

@@ -340,6 +340,10 @@ model-backed commands work. Leave the key empty — or let a model call fail —
 and those commands **fall back to the offline path on their own**: heuristic
 scores, exit code 3, never a silent success. There are no key flags and no
 environment variables; the file is the only place the settings come from.
+The offline commands (`floor`, `rank`, `rubric`, `selftest`, `shape`) need no
+key and never wait for one: on a fresh machine they create the file and run
+in the same breath, because a leftovers check that exits 0 without checking
+anything looks exactly like a pass.
 
 `goot rank` is the mechanical half with **no model call at all**. When the
 judge lives outside the binary — in your own harness, scoring branches with
@@ -390,8 +394,8 @@ goot floor --ask "<the request>" --answer draft.md --strict       # leftovers, n
 ```
 
 `branch_id` is optional: with it, scores are bound by id (`c1`, `c2`, … in the
-order the candidates were given); without it, by position. Three rules, and
-the tool holds you to all three:
+order the candidates were given); without it, by position. Four rules, and
+the tool holds you to all four:
 
 - **Report the dimensions, not the total.** The tool does the arithmetic —
   rubric weights, then the 0-100 scale. A `total` in the file is ignored.
@@ -400,6 +404,11 @@ the tool holds you to all three:
   without `source` comes back as heuristic rows and a degraded run (exit 3).
 - **Every branch must be scored.** A missing score, or a score for an unknown
   branch, is an error (exit 2) — never a silent drop.
+- **Spell the six dimensions exactly** — `goal_fidelity`, `mechanism`,
+  `evidence`, `risk`, `cost`, `novelty`. An unknown key (`goal` instead of
+  `goal_fidelity`) or a missing dimension is an error (exit 2), not a silent
+  zero on the heaviest dimension; and a file that mixes the 0-5 and the 0-100
+  scale is an error too, because rescaling it would destroy the 0-5 values.
 
 One more trap the tool cannot solve for you: when the outside judge ties two
 branches, the order in the file decides who survives. Break the tie on
@@ -419,11 +428,13 @@ array, or a bare array:
 
 - `branch_id` (or `id`) is required. `total` is optional — it is derived
   from the dimensions when missing, and `--recompute` forces the derivation.
-- `dims` may be nested or sit flat at the top level; both are read.
+- `dims` may be nested or sit flat at the top level; both are read. All six
+  dimensions must be there, and no others.
 - `source` is optional. **A score with no `source` is never presented as a
   judgement** — it is treated as heuristic and the tool says so.
 - A dimension above 5 means the file used a 0..100 scale; the values are
-  rescaled to 0..5, and the tool says so.
+  rescaled to 0..5, and the tool says so. Mixing the two scales in one file
+  is an error, not a rescale.
 
 **The full no-key workflow.**
 

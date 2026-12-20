@@ -80,23 +80,18 @@ pub fn parse_judge_file(path: &Path, branch_ids: &[String]) -> Result<JudgeResul
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let mut dims = read_dims(value);
+        let mut dims = rubric::read_dims(value)
+            .map_err(|err| format!("score #{}: {}", index + 1, err))?;
         if dims.is_empty() {
             return Err(format!(
                 "score #{} has neither 'dims' nor dimension values",
                 index + 1
             ));
         }
-        if dims.values().any(|v| *v > 5.0) {
-            // The rubric scores 0..5 per dimension; a file on a percentage
-            // scale is rescaled, not clamped.
-            for value in dims.values_mut() {
-                *value = (*value * 0.05).clamp(0.0, 5.0);
-            }
-        }
-        for value in dims.values_mut() {
-            *value = value.clamp(0.0, 5.0);
-        }
+        // The rubric scores 0..5 per dimension; a file on a percentage scale
+        // is rescaled, not clamped. A file that mixes the two scales is an
+        // error: rescaling it would destroy the 0..5 values.
+        rubric::normalize_dims(&mut dims)?;
 
         // The total always comes from the rubric weights: the file reports
         // dimensions, the tool does the arithmetic.
@@ -185,27 +180,6 @@ pub fn parse_judge_file(path: &Path, branch_ids: &[String]) -> Result<JudgeResul
         scores,
         degraded,
     })
-}
-
-/// Read the dimension values: either a nested `dims` object, or the six
-/// rubric keys sitting at the top level (the shape a judge usually returns).
-fn read_dims(value: &Json) -> BTreeMap<String, f64> {
-    let mut dims: BTreeMap<String, f64> = BTreeMap::new();
-    if let Some(Json::Obj(fields)) = value.get("dims") {
-        for (key, raw) in fields {
-            if let Some(number) = raw.as_f64() {
-                dims.insert(key.clone(), number);
-            }
-        }
-    }
-    if dims.is_empty() {
-        for dim in rubric::DIMENSIONS {
-            if let Some(number) = value.get(dim.key).and_then(|v| v.as_f64()) {
-                dims.insert(dim.key.to_string(), number);
-            }
-        }
-    }
-    dims
 }
 
 #[cfg(test)]
@@ -313,5 +287,46 @@ mod tests {
     fn a_broken_file_is_an_error() {
         let path = write("broken", "{not json");
         assert!(parse_judge_file(&path, &ids(1)).is_err());
+    }
+
+    #[test]
+    fn an_unknown_dimension_is_an_error_not_a_silent_zero() {
+        let path = write(
+            "unknown-dim",
+            r#"[{"branch_id":"c1","dims":{"goal":4,"mechanism":3,"evidence":3,"risk":2,"cost":4,"novelty":3}}]"#,
+        );
+        let err = parse_judge_file(&path, &ids(1)).unwrap_err();
+        assert!(err.contains("goal"), "the error must name the key: {}", err);
+    }
+
+    #[test]
+    fn a_missing_dimension_is_an_error_not_a_silent_zero() {
+        let path = write(
+            "missing-dim",
+            r#"[{"branch_id":"c1","dims":{"goal_fidelity":4,"mechanism":3,"evidence":3}}]"#,
+        );
+        let err = parse_judge_file(&path, &ids(1)).unwrap_err();
+        assert!(err.contains("missing dimension"), "unexpected error: {}", err);
+    }
+
+    #[test]
+    fn a_file_that_mixes_scales_is_an_error() {
+        let path = write(
+            "mixed-scale",
+            r#"[{"branch_id":"c1","dims":{"goal_fidelity":90,"mechanism":4,"evidence":4,"risk":2,"cost":4,"novelty":3}}]"#,
+        );
+        let err = parse_judge_file(&path, &ids(1)).unwrap_err();
+        assert!(err.contains("scale"), "unexpected error: {}", err);
+    }
+
+    #[test]
+    fn a_percentage_scale_is_rescaled_not_clamped() {
+        let path = write(
+            "percentage",
+            r#"[{"branch_id":"c1","dims":{"goal_fidelity":80,"mechanism":40,"evidence":60,"risk":20,"cost":20,"novelty":20},"source":"LLM_JUDGE"}]"#,
+        );
+        let result = parse_judge_file(&path, &ids(1)).unwrap();
+        assert_eq!(result.scores[0].dims.get("goal_fidelity"), Some(&4.0));
+        assert_eq!(result.scores[0].dims.get("mechanism"), Some(&2.0));
     }
 }

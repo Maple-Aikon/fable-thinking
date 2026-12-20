@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::json::Json;
 use crate::util::{contains_any, count_any, jaccard, words};
 
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +63,104 @@ pub fn total_from(dims: &BTreeMap<String, f64>) -> f64 {
     } else {
         (total / weight_sum) * 20.0 // 0..5 -> 0..100
     }
+}
+
+/// Is this a rubric dimension key?
+pub fn is_dimension(key: &str) -> bool {
+    DIMENSIONS.iter().any(|d| d.key == key)
+}
+
+/// Read the dimension values of one score: either a nested `dims` object, or
+/// the six rubric keys sitting at the top level (the shape a judge usually
+/// returns).
+///
+/// Two things are errors rather than silent adjustments:
+/// - an unknown key inside `dims` — a judge file that spells "goal" instead
+///   of "goal_fidelity" would otherwise score every branch as zero on the
+///   heaviest dimension while looking perfectly well formed;
+/// - a missing dimension — the total is computed from the rubric weights, so
+///   a missing dimension counts as zero and the score is quietly deflated.
+///
+/// An empty result means the file carried no dimensions at all; the caller
+/// decides what to say about that.
+pub fn read_dims(value: &Json) -> Result<BTreeMap<String, f64>, String> {
+    let mut dims: BTreeMap<String, f64> = BTreeMap::new();
+    if let Some(Json::Obj(fields)) = value.get("dims") {
+        let mut unknown: Vec<&str> = Vec::new();
+        for (key, raw) in fields {
+            if !is_dimension(key) {
+                unknown.push(key.as_str());
+                continue;
+            }
+            match raw.as_f64() {
+                Some(number) => {
+                    dims.insert(key.clone(), number);
+                }
+                None => return Err(format!("dimension '{}' is not a number", key)),
+            }
+        }
+        if !unknown.is_empty() {
+            unknown.sort();
+            return Err(format!(
+                "unknown dimension(s): {} — the rubric dimensions are {}",
+                unknown.join(", "),
+                DIMENSIONS
+                    .iter()
+                    .map(|d| d.key)
+                    .collect::<Vec<&str>>()
+                    .join(", ")
+            ));
+        }
+    }
+    if dims.is_empty() {
+        for dim in DIMENSIONS {
+            if let Some(number) = value.get(dim.key).and_then(|v| v.as_f64()) {
+                dims.insert(dim.key.to_string(), number);
+            }
+        }
+    }
+    if dims.is_empty() {
+        return Ok(dims);
+    }
+    let missing: Vec<&str> = DIMENSIONS
+        .iter()
+        .map(|d| d.key)
+        .filter(|key| !dims.contains_key(*key))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "missing dimension(s): {} — every score needs all six",
+            missing.join(", ")
+        ));
+    }
+    Ok(dims)
+}
+
+/// Bring the dimensions onto the rubric's 0..5 scale.
+///
+/// A file on a 0..100 scale is rescaled, not clamped. A file that mixes the
+/// two scales is an error: rescaling it would multiply the 0..5 values by
+/// 0.05 and quietly destroy them.
+///
+/// Returns whether the values had to be rescaled.
+pub fn normalize_dims(dims: &mut BTreeMap<String, f64>) -> Result<bool, String> {
+    let over = dims.values().any(|v| *v > 5.0);
+    let mixed = dims.values().any(|v| *v > 0.0 && *v <= 5.0);
+    if over && mixed {
+        return Err(
+            "the dimensions mix scales: some are above 5 (a 0..100 scale) and some are between 0 and 5"
+                .to_string(),
+        );
+    }
+    if over {
+        for value in dims.values_mut() {
+            *value = (*value * 0.05).clamp(0.0, 5.0);
+        }
+    }
+    for value in dims.values_mut() {
+        *value = value.clamp(0.0, 5.0);
+    }
+    Ok(over)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,11 +285,12 @@ pub fn heuristic_dims(
     let mut dims: BTreeMap<String, f64> = BTreeMap::new();
 
     // goal_fidelity: how much of the request's salient detail the branch uses.
+    // The coverage rule is the Floor's own, so a branch that uses every
+    // detail scores the same here and there.
     let ask_terms = crate::floor::salient_terms(ask);
-    let branch_lower = branch_text.to_lowercase();
     let covered = ask_terms
         .iter()
-        .filter(|term| branch_lower.contains(&term.normalized))
+        .filter(|term| crate::floor::term_used(term, branch_text))
         .count();
     let coverage = if ask_terms.is_empty() {
         0.4

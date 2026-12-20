@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  goot:
+    name: goot — the bundled binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Unit and integration tests
+        working-directory: skills/fable-thinking/tools/goot
+        # The crate has no dependencies, so this never touches the network.
+        run: cargo test --offline
+
+      - name: Build the binary the skill ships
+        run: bash skills/fable-thinking/tools/goot/build.sh
+
+      - name: Self-test the built binary
+        run: skills/fable-thinking/bin/goot selftest
+
+  versions:
+    name: versions and metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The version is the same everywhere
+        run: bash scripts/check-versions.sh
+
+      - name: The JSON manifests parse
+        run: |
+          python3 -m json.tool .claude-plugin/plugin.json > /dev/null
+          python3 -m json.tool .claude-plugin/marketplace.json > /dev/null

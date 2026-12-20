@@ -231,7 +231,11 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
         return 2;
     }
 
-    // First run: create the config file next to the binary, say so, stop.
+    // First run: create the config file next to the binary. The commands that
+    // need a model stop here and say so; the offline ones (floor, rank,
+    // rubric, selftest, shape) carry on — a Floor check that exits 0 without
+    // checking anything looks exactly like a pass.
+    let needs_model = matches!(command.as_str(), "solve" | "graph" | "score" | "merge");
     let config = match config::load(&config_path) {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -239,14 +243,24 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
                 eprintln!("goot: {}", err);
                 return 2;
             }
-            println!("{}", config::init_notice(&config_path));
-            // --help and --version have no side effects; still print them.
-            if command == "help" {
-                print!("{}", usage());
-            } else if command == "version" {
-                println!("goot {}", crate::VERSION);
+            if needs_model {
+                println!("{}", config::init_notice(&config_path));
+                // --help and --version have no side effects; still print them.
+                if command == "help" {
+                    print!("{}", usage());
+                } else if command == "version" {
+                    println!("goot {}", crate::VERSION);
+                }
+                return 0;
             }
-            return 0;
+            // Offline command: it needs no key, so it runs. The notice goes to
+            // stderr, because stdout belongs to the command's own output.
+            eprintln!(
+                "goot: initialized {} — the model-backed commands (solve, graph, score, merge) \
+                 need \"api_key\" in it.",
+                config_path.display()
+            );
+            config::Config::default()
         }
         Err(err) => {
             eprintln!("goot: {}", err);

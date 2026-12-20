@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Marketplace for the Fable Thinking reasoning protocol plugin.",
-    "version": "1.5.0"
+    "version": "1.10.1"
   },
   "plugins": [
     {
       "name": "fable-thinking",
       "source": "./",
       "description": "Reasoning protocol distilled from Claude Fable 5.1 — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated delivery. Includes Constraint Loop and 18 domain playbooks.",
-      "version": "1.5.0",
+      "version": "1.10.1",
       "category": "utilities",
       "keywords": [
         "reasoning",

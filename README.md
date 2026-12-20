@@ -1,6 +1,6 @@
 # Fable Thinking
 
-> The reasoning discipline of Claude Fable 5.1, distilled into an executable protocol — packaged as a Claude Code plugin with 19 domain playbooks.
+> The reasoning discipline of Claude Fable 5.1, distilled into an executable protocol — packaged as a Claude Code plugin with 18 domain playbooks.
 
 [![Fable Thinking](./web/assets/hero-dark.png)](https://api.agentwiki.cc/s/5W3EqlY05GbdU4AKHY2o4/)
 
@@ -58,7 +58,7 @@ fable-thinking/
 ├── skills/
 │   └── fable-thinking/
 │       ├── SKILL.md          # The reasoning protocol
-│       ├── references/       # 19 domain playbooks and worked examples
+│       ├── references/       # 18 domain playbooks + worked examples
 │       ├── tools/goot/       # The Graph-of-Operations binary (Rust source)
 │       └── bin/goot          # Prebuilt static binary (x86-64 Linux)
 ├── scripts/
