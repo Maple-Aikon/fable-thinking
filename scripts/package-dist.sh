@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Package the skill into dist/fable-thinking.zip.
+#
+#   scripts/package-dist.sh
+#
+# The zip ships the skill directory as `fable-thinking/` at the root — the
+# same layout the previous release used — with three things deliberately
+# left out:
+#
+#   - bin/goot-config.json  holds an API key; it is created on first run
+#   - tools/goot/target/    build artifacts, hundreds of megabytes
+#   - .DS_Store / __MACOSX  macOS packaging junk
+#
+# The script verifies the result and exits non-zero if anything that must
+# not ship is inside the archive.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$ROOT/skills/fable-thinking"
+OUT="$ROOT/dist/fable-thinking.zip"
+NAME="fable-thinking"
+
+[ -d "$SRC" ] || { echo "missing skill dir: $SRC" >&2; exit 1; }
+command -v zip >/dev/null 2>&1 || { echo "zip is not installed" >&2; exit 1; }
+
+STAGE="$(mktemp -d)"
+CHECK="$(mktemp -d)"
+trap 'rm -rf "$STAGE" "$CHECK"' EXIT
+
+mkdir -p "$STAGE/$NAME"
+cp -a "$SRC/." "$STAGE/$NAME/"
+
+rm -rf "$STAGE/$NAME/tools/goot/target"
+rm -f "$STAGE/$NAME/bin/goot-config.json"
+find "$STAGE" -name '.DS_Store' -delete
+find "$STAGE" -name '__MACOSX' -type d -prune -exec rm -rf {} +
+
+mkdir -p "$ROOT/dist"
+rm -f "$OUT"
+( cd "$STAGE" && zip -q -r -X "$OUT" "$NAME" )
+
+echo "=== wrote $OUT ==="
+unzip -l "$OUT" | tail -1
+sha256sum "$OUT"
+
+echo "=== verify ==="
+fail=0
+# Capture the listing once: `unzip -l | grep -q` would kill unzip with SIGPIPE,
+# and with `set -o pipefail` that turns a successful check into a failure.
+LISTING="$(unzip -l "$OUT")"
+if grep -q "goot-config.json" <<<"$LISTING"; then
+  echo "FAIL: the config file (it holds a key) is inside the zip"; fail=1
+fi
+if grep -q "tools/goot/target" <<<"$LISTING"; then
+  echo "FAIL: build artifacts are inside the zip"; fail=1
+fi
+if grep -q "__MACOSX\|\.DS_Store" <<<"$LISTING"; then
+  echo "FAIL: packaging junk is inside the zip"; fail=1
+fi
+grep -q "bin/goot$" <<<"$LISTING" || { echo "FAIL: the binary is missing"; fail=1; }
+grep -q "tools/goot/src/cli.rs" <<<"$LISTING" || { echo "FAIL: the goot sources are missing"; fail=1; }
+
+unzip -q "$OUT" -d "$CHECK"
+[ -x "$CHECK/$NAME/bin/goot" ] || { echo "FAIL: bin/goot lost its executable bit"; fail=1; }
+[ -x "$CHECK/$NAME/tools/goot/build.sh" ] || { echo "FAIL: build.sh lost its executable bit"; fail=1; }
+
+if [ "$fail" -eq 0 ]; then
+  echo "OK: $(awk '{print $2}' <<<"$LISTING" | tail -1) entries, exec bits kept, nothing to strip"
+else
+  echo "the archive did not pass its checks" >&2
+fi
+exit "$fail"

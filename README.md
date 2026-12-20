@@ -1,6 +1,6 @@
 # Fable Thinking
 
-> The reasoning discipline of Claude Fable 5.1, distilled into an executable protocol — packaged as a Claude Code plugin with 18 domain playbooks.
+> The reasoning discipline of Claude Fable 5.1, distilled into an executable protocol — packaged as a Claude Code plugin with 19 domain playbooks.
 
 [![Fable Thinking](./web/assets/hero-dark.png)](https://api.agentwiki.cc/s/5W3EqlY05GbdU4AKHY2o4/)
 
@@ -58,12 +58,38 @@ fable-thinking/
 ├── skills/
 │   └── fable-thinking/
 │       ├── SKILL.md          # The reasoning protocol
-│       └── references/       # 18 domain playbooks and worked examples
+│       ├── references/       # 19 domain playbooks and worked examples
+│       ├── tools/goot/       # The Graph-of-Operations binary (Rust source)
+│       └── bin/goot          # Prebuilt static binary (x86-64 Linux)
+├── scripts/
+│   └── package-dist.sh       # Rebuilds dist/fable-thinking.zip
+├── dist/
+│   └── fable-thinking.zip    # The packaged skill
 ├── web/                      # Landing page (published to AgentWiki)
 │   ├── index.html
 │   └── assets/hero-dark.png
 └── README.md
 ```
+
+## Distribution
+
+`dist/fable-thinking.zip` ships the skill directory as `fable-thinking/` at
+the zip root, ready to drop into a skills folder. Rebuild it after changing
+anything under `skills/fable-thinking/`:
+
+```bash
+scripts/package-dist.sh
+```
+
+The script copies the skill into a staging directory and strips what must
+never ship — `bin/goot-config.json` (it holds an API key; the tool creates it
+on first run), `tools/goot/target/` (build artifacts) and macOS packaging
+junk — then verifies the archive and fails loudly if anything sensitive or
+unexpected is still inside it.
+
+The `goot` binary in the zip is a static x86-64 Linux executable. On another
+platform, rebuild it with `skills/fable-thinking/tools/goot/build.sh` (needs
+a Rust toolchain, nothing else) or run the protocol by hand.
 
 ## Live page
 
