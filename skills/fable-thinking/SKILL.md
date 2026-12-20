@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # Fable Thinking
@@ -353,7 +353,6 @@ there are no key flags and no environment variables.
 ```bash
 goot solve --goal "<end-state>" --ask "<the request>" --branches 5 --keep 2
 goot graph --goal "<end-state>" --ask "<the request>" --depth 2 --beam 2  # deeper search
-goot graph --goal "<end-state>" --ask "<the request>" --explain-shape   # what shape did it take?
 goot score --candidate a.md --candidate b.md --goal "<end-state>"   # judge your own
 goot rank --scores scores.json --keep 2                             # prune, no model needed
 goot floor --ask "<the request>" --answer draft.md --strict          # no model needed
@@ -378,12 +377,14 @@ breadth-first with a beam.
 `graph.dot` and `graph.md` next to the answer — the search itself stays in
 the binary.
 
-**Check the shape you actually got.** `--explain-shape` reports what the run
-did: the topology (`STAR` or `DAG`), the levels and their widths, the edge
-mix, what the red team killed, what it cost. A `graph` run whose merge never
-fired is a star wearing a DAG's clothes — the report says *collapsed to a
-STAR*, and the extra price bought a fan-out. Read that verdict before you
-describe the run as a graph search.
+**Check the shape you actually got.** Every `graph` run reports what it did:
+the topology (`STAR` or `DAG`), the levels and their widths, the edge mix,
+what the red team killed, what it cost. A `graph` run whose merge never fired
+is a star wearing a DAG's clothes — and the extra price bought a fan-out. The
+verdict line reads the run against what you asked for, so the two cases stay
+apart: a star you asked for (`--depth 1`, `--no-aggregate`) says so, and only
+a merge that silently never fired is reported as *collapsed to a STAR*. Read
+that verdict before you describe the run as a graph search.
 
 `goot rank` is the mechanical half with no model call at all: hand it a
 scores file — from `score --json`, or written by a judge that is not this

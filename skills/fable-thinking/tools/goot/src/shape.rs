@@ -5,13 +5,40 @@
 //! DAG: levels of nodes, edges that carry an operation, and nodes that can
 //! have two parents.
 //!
-//! `--explain-shape` reports the shape that actually happened. The point is
-//! the uncomfortable case: a DAG search whose merge never fired is a star
-//! wearing a DAG's clothes — and it was paid for at the DAG's price.
+//! `goot graph` reports the shape that actually happened, every run — there
+//! is no flag to remember. The point is the uncomfortable case: a DAG search
+//! whose merge never fired is a star wearing a DAG's clothes — and it was
+//! paid for at the DAG's price.
+//!
+//! But a star is not always a failure. A search asked for one level is a
+//! fan-out on purpose; a search with merging turned off cannot grow a merge
+//! edge. The verdict therefore reads the *intent* of the run as well as its
+//! result: [`Intent`] carries what was asked for, so the report can say
+//! whether the shape is what the run was for, or whether the merge silently
+//! never fired.
 
 use crate::engine::Pipeline;
 use crate::graph::{GraphRun, Op};
 use crate::json::Json;
+
+/// What the search was asked to do.
+///
+/// A shape on its own cannot tell a collapse from a choice: one level with
+/// no merge edge is exactly what `--depth 1` asks for. The verdict has to
+/// know the intent before it can call anything a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Intent {
+    /// Levels the search was asked to walk. 1 = the plain fan-out.
+    pub depth: usize,
+    /// Whether the search was allowed to merge two parents into one node.
+    pub aggregate: bool,
+}
+
+impl Intent {
+    pub fn new(depth: usize, aggregate: bool) -> Self {
+        Intent { depth, aggregate }
+    }
+}
 
 /// Which command produced the search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +79,9 @@ impl Kind {
 pub struct Shape {
     pub source: Source,
     pub kind: Kind,
+    /// What the search was asked to do, when the search had an intent to
+    /// read: a graph run knows its depth and whether merging was allowed.
+    pub intent: Option<Intent>,
     /// Levels walked. A fan-out is one level.
     pub levels: usize,
     /// Nodes per level, level 0 first.
@@ -74,23 +104,59 @@ pub struct Shape {
 
 impl Shape {
     /// One sentence: what this shape really was.
+    ///
+    /// The verdict answers "does this shape match what the run was for?",
+    /// not just "what is this shape?". A star that was asked for is not a
+    /// collapse, and saying so is the difference between a report people
+    /// read and a red label they learn to ignore.
     pub fn verdict(&self) -> String {
         match (self.source, self.kind) {
             (Source::Graph, Kind::Dag) => format!(
                 "a real DAG — {} merge node(s) reconciled routes, which a tree cannot do",
                 self.merge_nodes
             ),
-            (Source::Graph, Kind::Star) => {
-                "collapsed to a STAR — no merge edge was produced: this run is a fan-out in \
-                 graph clothing (widen --beam, add --roots or go deeper if the merge mattered)"
-                    .to_string()
-            }
+            (Source::Graph, Kind::Star) => self.star_verdict(),
             (Source::Fanout, _) => {
                 "a fan-out — one level, every branch independent; `goot graph` adds levels and \
                  merge edges when the work has stages or two routes must be reconciled"
                     .to_string()
             }
         }
+    }
+
+    /// A graph run that produced no merge edge. Which reading is right
+    /// depends on what the run was asked to do.
+    fn star_verdict(&self) -> String {
+        let intent = match self.intent {
+            Some(intent) => intent,
+            // Without an intent the honest reading is the cautious one.
+            None => {
+                return "collapsed to a STAR — no merge edge was produced: this run is a fan-out \
+                        in graph clothing (widen --beam, add --roots or go deeper if the merge \
+                        mattered)"
+                    .to_string()
+            }
+        };
+
+        if intent.depth <= 1 {
+            // One level cannot have a merge edge. The star is the point.
+            return "a plain fan-out by request — you asked for depth 1, so a star is what you \
+                    bought; go deeper (--depth 2) when the work has stages"
+                .to_string();
+        }
+
+        if !intent.aggregate {
+            // Merging was turned off: no merge edge could appear.
+            return "a tree, not a DAG — you turned merging off (--no-aggregate), so no merge edge \
+                    could appear"
+                .to_string();
+        }
+
+        // Depth 2 or more, merging allowed, and still no merge edge: the
+        // merge never fired. This one is a real warning.
+        "collapsed to a STAR — the merge never fired: no node got two parents (widen --beam, \
+         add --roots, or go deeper if the merge mattered)"
+            .to_string()
     }
 
     /// The human report: what ran, what it cost, what it really was.
@@ -106,6 +172,13 @@ impl Shape {
                 .collect::<Vec<_>>()
                 .join(" → ")
         ));
+        if let Some(intent) = self.intent {
+            out.push(format!(
+                "intent: depth {} · merge {}",
+                intent.depth,
+                if intent.aggregate { "allowed" } else { "off" }
+            ));
+        }
         let edges = if self.edges == 0 {
             "0 — no edges between branches".to_string()
         } else {
@@ -149,6 +222,16 @@ impl Shape {
                 Source::Graph => "graph",
                 Source::Fanout => "fanout",
             })),
+            (
+                "intent",
+                match self.intent {
+                    Some(intent) => Json::obj(vec![
+                        ("depth", Json::num(intent.depth as f64)),
+                        ("aggregate", Json::Bool(intent.aggregate)),
+                    ]),
+                    None => Json::Null,
+                },
+            ),
             ("levels", Json::num(self.levels as f64)),
             (
                 "width",
@@ -171,6 +254,9 @@ impl Shape {
                 "final",
                 Json::arr(self.final_ids.iter().map(|id| Json::string(id)).collect()),
             ),
+            // The verdict is the part a caller has to read: the shape alone
+            // cannot tell a requested fan-out from a collapse.
+            ("verdict", Json::string(self.verdict())),
             (
                 "calls",
                 match self.calls {
@@ -184,8 +270,8 @@ impl Shape {
     }
 }
 
-/// The shape of a `goot graph` search.
-pub fn of_graph(run: &GraphRun) -> Shape {
+/// The shape of a `goot graph` search, read against what it was asked to do.
+pub fn of_graph(run: &GraphRun, intent: Intent) -> Shape {
     let mut ops: Vec<(&'static str, usize)> =
         vec![("GENERATE", 0), ("ENHANCE", 0), ("AGGREGATE", 0)];
     for edge in &run.graph.edges {
@@ -202,6 +288,7 @@ pub fn of_graph(run: &GraphRun) -> Shape {
     Shape {
         source: Source::Graph,
         kind: if aggregates > 0 { Kind::Dag } else { Kind::Star },
+        intent: Some(intent),
         levels: run.graph.levels.len(),
         width: run.graph.levels.iter().map(|ids| ids.len()).collect(),
         nodes: run.graph.nodes.len(),
@@ -217,6 +304,10 @@ pub fn of_graph(run: &GraphRun) -> Shape {
 }
 
 /// The shape of a `goot solve` fan-out.
+///
+/// A fan-out is one level with no edges by definition, so the shape carries
+/// no information the trace does not already carry: the tool never reports
+/// it. The function stays for callers that want the shape as data.
 pub fn of_pipeline(pipeline: &Pipeline) -> Shape {
     let killed = pipeline
         .attack
@@ -226,6 +317,7 @@ pub fn of_pipeline(pipeline: &Pipeline) -> Shape {
     Shape {
         source: Source::Fanout,
         kind: Kind::Star,
+        intent: None,
         levels: 1,
         width: vec![pipeline.branches.len()],
         nodes: pipeline.branches.len(),
@@ -296,7 +388,7 @@ mod tests {
         g.link("n2", "n3", Op::Aggregate);
         g.levels = vec![vec!["n1".into(), "n2".into()], vec!["n3".into()]];
 
-        let shape = of_graph(&run_with(g, vec!["n3"], 7));
+        let shape = of_graph(&run_with(g, vec!["n3"], 7), Intent::new(2, true));
         assert_eq!(shape.kind, Kind::Dag);
         assert_eq!(shape.merge_nodes, 1);
         assert_eq!(shape.levels, 2);
@@ -318,10 +410,91 @@ mod tests {
         g.link("n1", "n2", Op::Generate);
         g.levels = vec![vec!["n1".into()], vec!["n2".into()]];
 
-        let shape = of_graph(&run_with(g, vec!["n2"], 3));
+        let shape = of_graph(&run_with(g, vec!["n2"], 3), Intent::new(2, true));
         assert_eq!(shape.kind, Kind::Star);
         assert_eq!(shape.merge_nodes, 0);
         assert!(shape.verdict().contains("collapsed to a STAR"));
+    }
+
+    #[test]
+    fn a_one_level_run_is_a_fan_out_by_request_not_a_collapse() {
+        let mut g = Graph::default();
+        g.add(node("n1", &[]));
+        g.add(node("n2", &[]));
+        g.levels = vec![vec!["n1".into(), "n2".into()]];
+
+        let shape = of_graph(&run_with(g, vec!["n1"], 2), Intent::new(1, true));
+        assert_eq!(shape.kind, Kind::Star);
+        let verdict = shape.verdict();
+        assert!(
+            verdict.contains("fan-out by request"),
+            "a requested fan-out is not a collapse: {}",
+            verdict
+        );
+        assert!(
+            !verdict.contains("collapsed"),
+            "a requested fan-out must not be labelled a collapse: {}",
+            verdict
+        );
+    }
+
+    #[test]
+    fn a_run_with_merging_off_is_a_tree_not_a_collapse() {
+        let mut g = Graph::default();
+        g.add(node("n1", &[]));
+        g.add(node("n2", &["n1"]));
+        g.link("n1", "n2", Op::Generate);
+        g.levels = vec![vec!["n1".into()], vec!["n2".into()]];
+
+        let shape = of_graph(&run_with(g, vec!["n2"], 3), Intent::new(2, false));
+        let verdict = shape.verdict();
+        assert!(
+            verdict.contains("tree, not a DAG"),
+            "merging was turned off, so no merge edge could appear: {}",
+            verdict
+        );
+        assert!(
+            !verdict.contains("collapsed"),
+            "a tree that was asked for is not a collapse: {}",
+            verdict
+        );
+    }
+
+    #[test]
+    fn the_report_shows_the_intent_it_read_the_verdict_against() {
+        let mut g = Graph::default();
+        g.add(node("n1", &[]));
+        g.add(node("n2", &["n1"]));
+        g.link("n1", "n2", Op::Generate);
+        g.levels = vec![vec!["n1".into()], vec!["n2".into()]];
+
+        let shape = of_graph(&run_with(g, vec!["n2"], 3), Intent::new(3, true));
+        let report = shape.lines().join("\n");
+        assert!(report.contains("intent: depth 3 · merge allowed"));
+    }
+
+    #[test]
+    fn the_machine_readable_shape_carries_the_verdict() {
+        let mut g = Graph::default();
+        g.add(node("n1", &[]));
+        g.add(node("n2", &["n1"]));
+        g.link("n1", "n2", Op::Generate);
+        g.levels = vec![vec!["n1".into()], vec!["n2".into()]];
+
+        let shape = of_graph(&run_with(g, vec!["n2"], 3), Intent::new(2, true));
+        let json = shape.to_json();
+        let verdict = json
+            .get("verdict")
+            .and_then(|v| v.as_str())
+            .expect("the verdict travels with the shape");
+        assert!(
+            verdict.contains("collapsed to a STAR"),
+            "the collapse has to survive the trip to JSON: {}",
+            verdict
+        );
+        let intent = json.get("intent").expect("the intent travels too");
+        assert_eq!(intent.get("depth").and_then(|v| v.as_f64()), Some(2.0));
+        assert_eq!(intent.get("aggregate").and_then(|v| v.as_bool()), Some(true));
     }
 
     #[test]
@@ -333,7 +506,7 @@ mod tests {
         g.add(node("n2", &[]));
         g.levels = vec![vec!["n1".into(), "n2".into()]];
 
-        let shape = of_graph(&run_with(g, vec!["n2"], 2));
+        let shape = of_graph(&run_with(g, vec!["n2"], 2), Intent::new(2, true));
         assert_eq!(shape.killed, 1);
         assert_eq!(shape.nodes, 2);
     }
@@ -410,7 +583,7 @@ mod tests {
         g.link("n1", "n2", Op::Generate);
         g.levels = vec![vec!["n1".into()], vec!["n2".into()]];
 
-        let shape = of_graph(&run_with(g, vec!["n2"], 3));
+        let shape = of_graph(&run_with(g, vec!["n2"], 3), Intent::new(2, true));
         let report = shape.lines().join("\n");
         assert!(report.contains("topology: STAR"));
         assert!(report.contains("width: 1 → 1"));

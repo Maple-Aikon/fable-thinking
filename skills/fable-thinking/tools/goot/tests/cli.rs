@@ -471,7 +471,7 @@ fn judge_and_no_llm_contradict_each_other() {
 }
 
 #[test]
-fn the_shape_report_is_in_the_json_only_when_asked_for() {
+fn the_fan_out_document_never_carries_a_shape() {
     let config = goot::engine::PipelineConfig {
         goal: "the report is written".to_string(),
         ask: "the report is written".to_string(),
@@ -482,24 +482,17 @@ fn the_shape_report_is_in_the_json_only_when_asked_for() {
     };
     let pipeline = goot::engine::run(None, config).expect("the offline run works");
 
-    let plain = goot::cli::pipeline_result_json(&pipeline, false);
+    let document = goot::cli::pipeline_result_json(&pipeline);
     assert!(
-        plain.get("shape").is_none(),
-        "the document must not grow a shape unless it was asked for"
+        document.get("shape").is_none(),
+        "a fan-out is one level with no edges by definition: there is no shape to report"
     );
-
-    let with_shape = goot::cli::pipeline_result_json(&pipeline, true);
-    let shape = with_shape.get("shape").expect("the shape is attached");
-    assert_eq!(shape.get("kind").and_then(|v| v.as_str()), Some("star"));
-    assert_eq!(shape.get("levels").and_then(|v| v.as_f64()), Some(1.0));
-    assert_eq!(shape.get("edges").and_then(|v| v.as_f64()), Some(0.0));
-    assert_eq!(shape.get("source").and_then(|v| v.as_str()), Some("fanout"));
 }
 
 #[test]
-fn the_shape_flag_is_accepted_by_the_search_commands() {
-    // No model configured: the run stops at the model, but the flag itself
-    // must not be what stops it.
+fn the_removed_shape_flag_points_at_the_new_behaviour() {
+    // The flag is gone: a graph run always reports its shape. The command
+    // has to say so instead of failing with "unknown option".
     let code = run(
         vec![
             "solve".to_string(),
@@ -507,7 +500,7 @@ fn the_shape_flag_is_accepted_by_the_search_commands() {
             "the report is written".to_string(),
             "--explain-shape".to_string(),
         ],
-        &ready_config("explain-shape-cfg"),
+        &ready_config("removed-shape-flag-cfg"),
     );
-    assert_eq!(code, 2, "without a model the command stops at the model");
+    assert_eq!(code, 2, "a flag that no longer exists is a usage error");
 }

@@ -61,12 +61,15 @@ GRAPH OPTIONS (goot graph)\n\
   --max-calls <n>          Hard cap on model calls (default 32).\n\
   --strategy <name>        solve: 'fanout' (default) or 'graph'.\n\
 \n\
-SHAPE OPTIONS\n\
-  --explain-shape         Report the shape of the search that ran: topology\n\
-                           (STAR or DAG), the levels and their widths, the\n\
-                           edge mix, what was killed, what it cost. A 'graph'\n\
-                           run that never merged is a STAR: the report says so\n\
-                           instead of implying a DAG was searched.\n\
+THE SHAPE OF A RUN\n\
+  A graph run always reports the shape of the search that actually ran:\n\
+  topology (STAR or DAG), the levels and their widths, the edge mix, what\n\
+  was killed, what it cost - and one verdict line that says whether the shape\n\
+  matches what you asked for. A 'graph' run that never merged is a STAR, and\n\
+  the verdict says whether that was your choice (--depth 1, --no-aggregate)\n\
+  or a collapse (the merge never fired). There is no flag: the report is part\n\
+  of the run. 'goot solve' has no shape to report - a fan-out is one level\n\
+  with no edges by definition, and the trace already says so.\n\
 \n\
 CONFIG\n\
   The API key, the base URL and the model live in one file, next to the binary:\n\
@@ -137,10 +140,10 @@ struct Options {
     max_calls: Option<usize>,
     /// "fanout" (the default) or "graph" (the Graph-of-Thought search).
     strategy: String,
-    /// Report the shape of the search that ran: topology, levels, the edge
-    /// mix, what was killed, what it cost -- and whether a DAG search
-    /// collapsed into a star.
-    explain_shape: bool,
+    /// The shape report is not a flag any more: `goot graph` always reports
+    /// the shape of the search it ran. The old flag is caught here so the
+    /// user gets a pointer instead of "unknown option".
+    removed_shape_flag: bool,
 }
 
 impl Default for Options {
@@ -173,7 +176,7 @@ impl Default for Options {
             aggregate: true,
             max_calls: None,
             strategy: "fanout".to_string(),
-            explain_shape: false,
+            removed_shape_flag: false,
         }
     }
 }
@@ -200,6 +203,14 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
             "goot: {} is gone — the API key, the base URL and the model now live in {}",
             flag,
             config_path.display()
+        );
+        return 2;
+    }
+
+    if options.removed_shape_flag {
+        eprintln!(
+            "goot: --explain-shape is gone — a graph run always reports the shape of the \
+             search it ran, and `goot solve` has no shape worth reporting."
         );
         return 2;
     }
@@ -397,7 +408,7 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                     options.strategy = v.trim().to_lowercase();
                 }
             }
-            "--explain-shape" => options.explain_shape = true,
+            "--explain-shape" => options.removed_shape_flag = true,
             "--json" => options.json = true,
             "--out" => {
                 if let Some(v) = take_value("--out", &mut index) {
@@ -544,6 +555,9 @@ version of this search.",
     };
 
     let config = graph_config(options);
+    // The shape report reads the run against what it was asked to do: a star
+    // that was requested is not a collapse.
+    let intent = shape::Intent::new(config.depth, config.aggregate);
     let run = match graph::search(&client, config) {
         Ok(run) => run,
         Err(err) => {
@@ -552,7 +566,7 @@ version of this search.",
         }
     };
 
-    emit_graph(&run, options);
+    emit_graph(&run, options, intent);
     if run.degraded && !options.allow_degraded {
         eprintln!(
             "goot graph: degraded — some stage fell back to a weaker path. Pass --allow-degraded to accept the result anyway."
@@ -562,34 +576,23 @@ version of this search.",
     0
 }
 
-/// The machine-readable result of a graph search. `--explain-shape` adds
-/// the shape report to it; without the flag the document is exactly what it
-/// always was.
-pub fn graph_result_json(run: &graph::GraphRun, explain_shape: bool) -> Json {
+/// The machine-readable result of a graph search. The shape of the run is
+/// part of it: a graph run always reports the shape it had.
+pub fn graph_result_json(run: &graph::GraphRun, intent: shape::Intent) -> Json {
     let mut root = run.to_json();
-    if explain_shape {
-        root.insert("shape", shape::of_graph(run).to_json());
-    }
+    root.insert("shape", shape::of_graph(run, intent).to_json());
     root
 }
 
-/// The machine-readable result of a fan-out. `--explain-shape` adds the
-/// shape report to it; without the flag the document is exactly what it
-/// always was.
-pub fn pipeline_result_json(pipeline: &Pipeline, explain_shape: bool) -> Json {
-    let mut root = pipeline_json(pipeline);
-    if explain_shape {
-        root.insert("shape", shape::of_pipeline(pipeline).to_json());
-    }
-    root
+/// The machine-readable result of a fan-out. A fan-out has no shape to
+/// report: one level, no edges, by definition.
+pub fn pipeline_result_json(pipeline: &Pipeline) -> Json {
+    pipeline_json(pipeline)
 }
 
-fn emit_graph(run: &graph::GraphRun, options: &Options) {
+fn emit_graph(run: &graph::GraphRun, options: &Options, intent: shape::Intent) {
     if options.json {
-        println!(
-            "{}",
-            graph_result_json(run, options.explain_shape).to_json_string()
-        );
+        println!("{}", graph_result_json(run, intent).to_json_string());
     } else {
         println!("{}", run.answer);
         eprintln!();
@@ -613,11 +616,9 @@ fn emit_graph(run: &graph::GraphRun, options: &Options) {
             run.completion_tokens,
             run.prompt_tokens + run.completion_tokens
         );
-        if options.explain_shape {
-            eprintln!("  --- shape ---");
-            for line in shape::of_graph(run).lines() {
-                eprintln!("    {}", line);
-            }
+        eprintln!("  --- shape ---");
+        for line in shape::of_graph(run, intent).lines() {
+            eprintln!("    {}", line);
         }
         if let Some(report) = &run.floor {
             eprintln!("  {}", report);
@@ -1251,8 +1252,8 @@ fn cmd_selftest(_options: &Options) -> i32 {
     check(&mut failures, "run was not degraded", !pipeline.degraded);
 
     // --- phase 1b: the shape of that search ---------------------------------
-    // The fan-out is a star. --explain-shape has to say so instead of
-    // implying a graph was searched.
+    // The fan-out is a star. Its shape is constant by definition, so the tool
+    // never reports it — the trace already says what ran.
     let fanout = shape::of_pipeline(&pipeline);
     check(
         &mut failures,
@@ -1271,13 +1272,10 @@ fn cmd_selftest(_options: &Options) -> i32 {
     );
     check(
         &mut failures,
-        "the shape report names the topology",
-        fanout
-            .lines()
-            .iter()
-            .any(|line| line.contains("topology: STAR")),
+        "the fan-out has no shape to report",
+        pipeline_result_json(&pipeline).get("shape").is_none(),
     );
-    println!("--- shape: the fan-out above ---");
+    println!("--- shape: the fan-out above (never reported by the tool) ---");
     for line in fanout.lines() {
         println!("  {}", line);
     }
@@ -1410,6 +1408,7 @@ fn cmd_selftest(_options: &Options) -> i32 {
         max_calls: 64,
         ..crate::graph::GraphConfig::default()
     };
+    let graph_intent = shape::Intent::new(graph_config.depth, graph_config.aggregate);
     match crate::graph::search(&graph_fake, graph_config) {
         Ok(run) => {
             check(
@@ -1446,7 +1445,7 @@ fn cmd_selftest(_options: &Options) -> i32 {
 
             // The shape report: this search really was a DAG, with the merge
             // edges a tree cannot have.
-            let dag = shape::of_graph(&run);
+            let dag = shape::of_graph(&run, graph_intent);
             check(
                 &mut failures,
                 "the graph run reports a DAG shape",
@@ -1463,6 +1462,19 @@ fn cmd_selftest(_options: &Options) -> i32 {
                 dag.ops
                     .iter()
                     .any(|(label, count)| *label == "AGGREGATE" && *count > 0),
+            );
+            check(
+                &mut failures,
+                "the shape report reads the run against its intent",
+                dag.intent == Some(graph_intent)
+                    && dag.lines().iter().any(|line| line.contains("intent:")),
+            );
+            check(
+                &mut failures,
+                "the graph result always carries the shape",
+                graph_result_json(&run, graph_intent)
+                    .get("shape")
+                    .is_some(),
             );
             println!("--- shape: the graph run above ---");
             for line in dag.lines() {
@@ -1625,10 +1637,7 @@ fn print_score_table(scores: &[Score], branches: &[Branch], degraded: bool) {
 
 fn emit_pipeline(pipeline: &Pipeline, options: &Options) {
     if options.json {
-        println!(
-            "{}",
-            pipeline_result_json(pipeline, options.explain_shape).to_json_string()
-        );
+        println!("{}", pipeline_result_json(pipeline).to_json_string());
     } else {
         println!("{}", pipeline.answer);
         eprintln!();
@@ -1649,12 +1658,6 @@ fn emit_pipeline(pipeline: &Pipeline, options: &Options) {
             pipeline.completion_tokens,
             pipeline.prompt_tokens + pipeline.completion_tokens
         );
-        if options.explain_shape {
-            eprintln!("  --- shape ---");
-            for line in shape::of_pipeline(pipeline).lines() {
-                eprintln!("    {}", line);
-            }
-        }
         if let Some(report) = &pipeline.floor {
             eprintln!("  {}", report);
         }
