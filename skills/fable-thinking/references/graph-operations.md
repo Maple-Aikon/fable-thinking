@@ -36,6 +36,14 @@ Proportionality Gate classifies as Direct, and questions where one cheap
 tool call settles the matter — a fan-out cannot beat a two-second grep, and
 running one anyway is a calibration failure, not diligence.
 
+**Two shapes, one decision.** This reference describes the mechanical graph the
+`goot` binary runs. The protocol also has a lighter shape — a beam of candidate
+solutions pruned by score — and a rule for choosing between them. Which one the
+request wants: `references/routing.md`. The beam, the nine operations, the three
+task types and the deterministic scorer: `references/tree-of-thoughts.md`,
+`references/got-primitives.md`, `references/task-code-gen.md`,
+`references/task-research.md`, `references/task-debug.md`.
+
 ## Know Your Own Defaults (fan-out failure modes)
 
 - **Convergent fan-out** — every branch arrives at the same answer wearing

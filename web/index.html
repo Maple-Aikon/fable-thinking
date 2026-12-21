@@ -339,7 +339,7 @@ footer .wrap{display:flex; align-items:baseline; justify-content:space-between; 
 
 <nav>
   <div class="wrap">
-    <div class="brand"><span class="dot"></span>Fable Thinking <span class="v-badge">v1.10.1</span></div>
+    <div class="brand"><span class="dot"></span>Fable Thinking <span class="v-badge">v1.11.0</span></div>
     <div class="nav-links">
       <a href="#floor" data-i18n="nav.floor">The Floor</a>
       <a href="#loop" data-i18n="nav.loop">The Loop</a>
@@ -362,11 +362,11 @@ footer .wrap{display:flex; align-items:baseline; justify-content:space-between; 
       <p class="lead" data-i18n="hero.sub">A mechanical protocol distilled from Claude Fable 5.1. It removes the predictable failure modes that make fluent models confidently wrong, on any model or runtime.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#install" data-i18n="hero.cta1">Install the plugin</a>
-        <a class="btn btn-ghost" href="#playbooks" data-i18n="hero.cta2">Explore 18 playbooks</a>
+        <a class="btn btn-ghost" href="#playbooks" data-i18n="hero.cta2">Explore 24 playbooks</a>
       </div>
     </div>
     <div class="floor-panel reveal" aria-hidden="true">
-      <div class="fp-bar"><span></span><span></span><span></span><div class="fp-title">the floor · v1.10.1</div></div>
+      <div class="fp-bar"><span></span><span></span><span></span><div class="fp-title">the floor · v1.11.0</div></div>
       <div class="fp-body">
         <div class="fp-h">THE FLOOR</div>
         <div class="fp-sub" data-i18n="fp.sub">runs before every answer, never skipped</div>
@@ -551,12 +551,12 @@ footer .wrap{display:flex; align-items:baseline; justify-content:space-between; 
 <section id="playbooks">
   <div class="wrap">
     <div class="sec-head reveal">
-      <span class="eyebrow" data-i18n="pb.eyebrow">18 Domain Playbooks</span>
+      <span class="eyebrow" data-i18n="pb.eyebrow">24 Domain Playbooks</span>
       <h2 data-i18n="pb.h2">Executable taste for every deliverable</h2>
       <p class="sec-lead" data-i18n="pb.lead">Fable Thinking applies across every engineering discipline. Load the matching playbook by deliverable type before starting work.</p>
     </div>
     <div class="pb-filter reveal">
-      <button class="pb-tab active" data-filter="all" data-i18n="pb.f.all">All (18)</button>
+      <button class="pb-tab active" data-filter="all" data-i18n="pb.f.all">All (24)</button>
       <button class="pb-tab" data-filter="agentic" data-i18n="pb.f.agentic">Agentic & Orchestration</button>
       <button class="pb-tab" data-filter="code" data-i18n="pb.f.code">Engineering & Code</button>
       <button class="pb-tab" data-filter="taste" data-i18n="pb.f.taste">Taste & Prose</button>
@@ -677,6 +677,42 @@ footer .wrap{display:flex; align-items:baseline; justify-content:space-between; 
         <h4 data-i18n="pb.18.t">Worked Examples (7 Traces)</h4>
         <div class="pb-file mono">references/worked-examples.md</div>
         <p data-i18n="pb.18.d">End-to-end traces: trick questions, root cause, code reviews, and delegate audits.</p>
+      </div>
+      <div class="pb-card" data-cat="foundations">
+        <div class="pb-cat">Foundations</div>
+        <h4 data-i18n="pb.19.t">Tree of Thoughts</h4>
+        <div class="pb-file mono">references/tree-of-thoughts.md</div>
+        <p data-i18n="pb.19.d">The BFS loop, the Graph-of-Operations mode, three task types, and the sanity check before running a graph.</p>
+      </div>
+      <div class="pb-card" data-cat="foundations">
+        <div class="pb-cat">Foundations</div>
+        <h4 data-i18n="pb.20.t">Mode Selection</h4>
+        <div class="pb-file mono">references/routing.md</div>
+        <p data-i18n="pb.20.d">Five keyword groups that pick the shape of the search, the test cases, and the words that must not trigger one.</p>
+      </div>
+      <div class="pb-card" data-cat="foundations">
+        <div class="pb-cat">Foundations</div>
+        <h4 data-i18n="pb.21.t">Nine Graph Primitives</h4>
+        <div class="pb-file mono">references/got-primitives.md</div>
+        <p data-i18n="pb.21.d">Generate, score, aggregate, validate, improve, ground-truth — what each operation costs, with worked examples.</p>
+      </div>
+      <div class="pb-card" data-cat="code">
+        <div class="pb-cat">Code</div>
+        <h4 data-i18n="pb.22.t">Multi-Path Code Work</h4>
+        <div class="pb-file mono">references/task-code-gen.md</div>
+        <p data-i18n="pb.22.d">Approaches per candidate, an evaluate rubric, and the fix-until-valid loop.</p>
+      </div>
+      <div class="pb-card" data-cat="foundations">
+        <div class="pb-cat">Foundations</div>
+        <h4 data-i18n="pb.23.t">Multi-Path Research</h4>
+        <div class="pb-file mono">references/task-research.md</div>
+        <p data-i18n="pb.23.d">Angles per question, a source-quality gauge, and the synthesize-from-N-sources graph.</p>
+      </div>
+      <div class="pb-card" data-cat="code">
+        <div class="pb-cat">Code</div>
+        <h4 data-i18n="pb.24.t">Multi-Path Debugging</h4>
+        <div class="pb-file mono">references/task-debug.md</div>
+        <p data-i18n="pb.24.d">Falsifiable hypotheses, diagnostic-cost scoring, and the parallel-investigate-then-aggregate graph.</p>
       </div>
     </div>
   </div>
@@ -802,7 +838,7 @@ footer .wrap{display:flex; align-items:baseline; justify-content:space-between; 
       <a href="#install" data-i18n="nav.install">Install</a>
     </div>
   </div>
-  <div class="wrap"><div class="foot-credit" data-i18n="foot.credit">Distilled from Claude Fable 5.1 · v1.10.1 · MIT licensed.</div></div>
+  <div class="wrap"><div class="foot-credit" data-i18n="foot.credit">Distilled from Claude Fable 5.1 · v1.11.0 · MIT licensed.</div></div>
 </footer>
 
 <script>
@@ -813,7 +849,7 @@ const I18N = {
     "hero.eyebrow":"Reasoning protocol · distilled from Fable 5.1",
     "hero.h1":"The reasoning your model <em>skips</em>.",
     "hero.sub":"A mechanical protocol distilled from Claude Fable 5.1. It removes the predictable failure modes that make fluent models confidently wrong, on any model or runtime.",
-    "hero.cta1":"Install the plugin","hero.cta2":"Explore 18 playbooks",
+    "hero.cta1":"Install the plugin","hero.cta2":"Explore 24 playbooks",
     "fp.sub":"runs before every answer, never skipped",
     "fp.c1":"state the end-state, not the wording",
     "fp.c2":"run the movie to the verified frame",
@@ -867,10 +903,10 @@ const I18N = {
     "claim.r4.m":"Unverified and required by the conclusion.",
     "claim.alt.tag":"Altitude Control",
     "claim.alt.desc":"Errors hide at altitude boundaries. When reasoning stalls, deliberately move one level up or down.",
-    "pb.eyebrow":"18 Domain Playbooks",
+    "pb.eyebrow":"24 Domain Playbooks",
     "pb.h2":"Executable taste for every deliverable",
     "pb.lead":"Fable Thinking applies across every engineering discipline. Load the matching playbook by deliverable type before starting work.",
-    "pb.f.all":"All (18)","pb.f.agentic":"Agentic & Orchestration","pb.f.code":"Engineering & Code","pb.f.taste":"Taste & Prose","pb.f.foundations":"Foundations & Methods",
+    "pb.f.all":"All (24)","pb.f.agentic":"Agentic & Orchestration","pb.f.code":"Engineering & Code","pb.f.taste":"Taste & Prose","pb.f.foundations":"Foundations & Methods",
     "pb.1.t":"Long-Horizon Runs","pb.1.d":"Autonomous multi-step runs, migrations, multi-file features, and parallel agent execution.",
     "pb.2.t":"Sub-Agent Orchestration","pb.2.d":"Delegation packets, disjoint ownership boundaries, fan-in verification, and delegate audit.",
     "pb.3.t":"Runtime Orchestration","pb.3.d":"Multi-runtime operations, capability inventory, portable instructions, and mutation isolation.",
@@ -889,6 +925,12 @@ const I18N = {
     "pb.16.t":"Research Taste","pb.16.d":"Investigations, technical comparisons, literature scans, and multi-source synthesis.",
     "pb.17.t":"Skill Usage","pb.17.d":"Live-catalog discovery, progressive loading, precedence, and script verification.",
     "pb.18.t":"Worked Examples (7 Traces)","pb.18.d":"End-to-end traces: trick questions, root cause, code reviews, and delegate audits.",
+    "pb.19.t":"Tree of Thoughts","pb.19.d":"The BFS loop, the Graph-of-Operations mode, three task types, and the sanity check before running a graph.",
+    "pb.20.t":"Mode Selection","pb.20.d":"Five keyword groups that pick the shape of the search, the test cases, and the words that must not trigger one.",
+    "pb.21.t":"Nine Graph Primitives","pb.21.d":"Generate, score, aggregate, validate, improve, ground-truth — what each operation costs, with worked examples.",
+    "pb.22.t":"Multi-Path Code Work","pb.22.d":"Approaches per candidate, an evaluate rubric, and the fix-until-valid loop.",
+    "pb.23.t":"Multi-Path Research","pb.23.d":"Angles per question, a source-quality gauge, and the synthesize-from-N-sources graph.",
+    "pb.24.t":"Multi-Path Debugging","pb.24.d":"Falsifiable hypotheses, diagnostic-cost scoring, and the parallel-investigate-then-aggregate graph.",
     "rev.h2":"The Self-Review Gate",
     "rev.lead":"Eight binary checks before sending. Every YES must be earned by an observable act, never by re-reading your answer.",
     "rev.1.t":"Goal verified in the world","rev.1.d":"Does following your answer produce the asker end-state in reality, not merely satisfy question wording?",
@@ -907,14 +949,14 @@ const I18N = {
     "install.note":"Runtime-agnostic. The same protocol applies to Codex, Gemini, OpenCode, and local models.",
     "install.copy":"copy",
     "foot.tag":"A reasoning discipline, not a persona.","foot.repo":"GitHub",
-    "foot.credit":"Distilled from Claude Fable 5.1 · v1.10.1 · MIT licensed."
+    "foot.credit":"Distilled from Claude Fable 5.1 · v1.11.0 · MIT licensed."
   },
   vi: {
     "nav.floor":"Tầng Nền","nav.loop":"Vòng Lặp","nav.moves":"Năm Nước Đi","nav.playbooks":"Cẩm Nang","nav.install":"Cài đặt",
     "hero.eyebrow":"Giao thức lập luận · chưng cất từ Fable 5.1",
     "hero.h1":"Phần lập luận mô hình của bạn <em>bỏ qua</em>.",
     "hero.sub":"Một giao thức cơ học chưng cất từ Claude Fable 5.1. Nó loại bỏ những kiểu lỗi có thể đoán trước khiến các mô hình trôi chảy tự tin nhưng sai, trên mọi mô hình hay môi trường chạy.",
-    "hero.cta1":"Cài plugin","hero.cta2":"Khám phá 18 cẩm nang",
+    "hero.cta1":"Cài plugin","hero.cta2":"Khám phá 24 cẩm nang",
     "fp.sub":"chạy trước mọi câu trả lời, không bao giờ bỏ",
     "fp.c1":"nêu trạng thái đích, không phải câu chữ",
     "fp.c2":"chạy cuốn phim tới khung đã xác minh",
@@ -968,10 +1010,10 @@ const I18N = {
     "claim.r4.m":"Chưa xác minh và bị kết luận đòi hỏi.",
     "claim.alt.tag":"Kiểm soát Độ cao",
     "claim.alt.desc":"Lỗi lầm luôn ẩn nấp ở ranh giới độ cao. Khi suy nghĩ bế tắc, hãy chủ động nâng lên hoặc hạ xuống một mức.",
-    "pb.eyebrow":"18 Cẩm Nang Chuyên Sâu",
+    "pb.eyebrow":"24 Cẩm Nang Chuyên Sâu",
     "pb.h2":"Gu chuẩn mực cho từng sản phẩm bàn giao",
     "pb.lead":"Fable Thinking áp dụng cho mọi chuyên ngành kỹ thuật. Hãy tải cẩm nang phù hợp với loại sản phẩm trước khi bắt đầu làm.",
-    "pb.f.all":"Tất cả (18)","pb.f.agentic":"Tác tử & Điều phối","pb.f.code":"Kỹ thuật & Mã nguồn","pb.f.taste":"Thẩm mỹ & Văn phong","pb.f.foundations":"Nền tảng & Phương pháp",
+    "pb.f.all":"Tất cả (24)","pb.f.agentic":"Tác tử & Điều phối","pb.f.code":"Kỹ thuật & Mã nguồn","pb.f.taste":"Thẩm mỹ & Văn phong","pb.f.foundations":"Nền tảng & Phương pháp",
     "pb.1.t":"Tác vụ Chạy dài","pb.1.d":"Các chu kỳ tự trị nhiều bước, di trú hệ thống, tính năng đa tệp và điều phối tác tử song song.",
     "pb.2.t":"Điều phối Tác tử phụ","pb.2.d":"Gói phân quyền ủy thác, ranh giới quyền sở hữu không giao nhau, tích hợp kết quả và thẩm định báo cáo.",
     "pb.3.t":"Điều phối Đa Môi trường","pb.3.d":"Vận hành qua nhiều môi trường, kiểm kê năng lực, chỉ dẫn khả chuyển và cô lập thay đổi trạng thái.",
@@ -990,6 +1032,12 @@ const I18N = {
     "pb.16.t":"Gu Nghiên cứu","pb.16.d":"Điều tra kỹ thuật, so sánh công nghệ, khảo sát tài liệu và tổng hợp đối chiếu từ nhiều nguồn.",
     "pb.17.t":"Sử dụng Kỹ năng","pb.17.d":"Khám phá danh mục động, nạp tăng dần, thứ tự ưu tiên và thẩm định kiểm tra kịch bản.",
     "pb.18.t":"Ví dụ Thực tế (7 Ca)","pb.18.d":"Các vết lập luận hoàn chỉnh: câu hỏi bẫy, nguyên nhân gốc, review mã và thẩm định tác tử phụ.",
+    "pb.19.t":"Cây Suy Nghĩ","pb.19.d":"Vòng lặp BFS, chế độ Graph-of-Operations, ba loại nhiệm vụ và phép kiểm tra trước khi chạy đồ thị.",
+    "pb.20.t":"Chọn Hình Dạng Tìm Kiếm","pb.20.d":"Năm nhóm từ khoá quyết định hình dạng tìm kiếm, các ca thử, và những từ không được kích hoạt.",
+    "pb.21.t":"Chín Thao Tác Đồ Thị","pb.21.d":"Sinh, chấm, gộp, kiểm, cải thiện, đối chiếu — chi phí từng thao tác kèm ví dụ thực tế.",
+    "pb.22.t":"Làm Việc Mã Nhiều Hướng","pb.22.d":"Các hướng tiếp cận cho mỗi phương án, thang chấm điểm, và vòng lặp sửa tới khi hợp lệ.",
+    "pb.23.t":"Nghiên Cứu Nhiều Hướng","pb.23.d":"Các góc nhìn cho mỗi câu hỏi, thang đo chất lượng nguồn, và đồ thị tổng hợp từ N nguồn.",
+    "pb.24.t":"Gỡ Lỗi Nhiều Hướng","pb.24.d":"Giả thuyết có thể bác bỏ, chấm theo chi phí chẩn đoán, và đồ thị điều tra song song rồi gộp.",
     "rev.h2":"Cổng Tự Duyệt",
     "rev.lead":"Tám phép kiểm tra nhị phân trước khi gửi. Mọi chữ ĐÚNG phải giành được bằng hành động quan sát, không bao giờ bằng việc tự đọc lại câu trả lời.",
     "rev.1.t":"Mục tiêu được xác minh trong thực tế","rev.1.d":"Làm theo câu trả lời có thực sự tạo ra trạng thái đích ngoài đời, hay chỉ khớp câu chữ của câu hỏi?",
@@ -1008,7 +1056,7 @@ const I18N = {
     "install.note":"Không phụ thuộc môi trường chạy. Cùng giao thức áp dụng cho Codex, Gemini, OpenCode và mô hình cục bộ.",
     "install.copy":"chép",
     "foot.tag":"Một kỷ luật lập luận, không phải một nhân cách.","foot.repo":"GitHub",
-    "foot.credit":"Chưng cất từ Claude Fable 5.1 · v1.10.1 · Giấy phép MIT."
+    "foot.credit":"Chưng cất từ Claude Fable 5.1 · v1.11.0 · Giấy phép MIT."
   }
 };
 

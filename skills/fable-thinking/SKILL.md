@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.10.1"
+  version: "1.11.0"
 ---
 
 # Fable Thinking
@@ -309,6 +309,41 @@ forming automatically:
   fails, fill a quota of options before judging any (creative). Modes generate material;
   the moves still check it. Procedures and budgets: `references/thinking-modes.md`.
 
+## Mode Selection (pick the shape of the search before you spend tokens)
+
+Two shapes of multi-path reasoning, and they cost different amounts. **BFS** (Tree of
+Thoughts) keeps a beam of candidate solutions and prunes it — the right shape when one
+route is probably right and you want a second opinion. **GoO** (Graph of Operations) is a
+DAG of operations that can *merge* partial answers and *loop* until the result
+validates — the right shape when the request needs several partial answers combined, or
+a fix repeated until it passes.
+
+Default is BFS. Switch to GoO when the request matches any one of these keyword groups:
+
+| Group | Signals | Keywords |
+|---|---|---|
+| **A. Aggregate outputs** | combine N outputs into one final | `gộp`, `merge`, `compose`, `synthesis`, `synthesize`, `kết hợp`, `ghép` |
+| **B. Decompose then synthesize** | split a big task, then combine the results | `chia nhỏ rồi tổng hợp`, `phân tích` |
+| **C. Iterate until valid** | fix, improve or iterate until it passes | `sửa lại`, `cải thiện`, `iterate`, `improve`, `refine` |
+| **D. Synthesize from N sources** | combine evidence from many sources | `tổng hợp từ`, `synthesize from`, `from N sources`, `N nguồn` |
+| **E. Parallel then merge** | run in parallel, then merge | `parallel`, `rồi merge`, `rồi gộp` |
+
+One group match is enough. These words do **not** switch it: `chọn` (a decision pivot),
+bare `analyze`, `best`, `top N` — each is a single-path question, and a fan-out cannot
+beat one good answer. The rule was measured at 81.3% match rate over 96 real requests;
+it is a heuristic, not a semantic test, and BFS remains a safe fallback.
+
+**Check the shape is worth it.** A graph costs several times a beam, and what it buys is
+merge and loop edges. If the task has fewer than two steps, or the implied graph has
+neither a merge edge nor a loop edge, say so and propose the beam instead — GoO without
+a merge or a loop is BFS wearing a costume. The user can still confirm GoO.
+
+The mode only decides the shape. The nine GoO operations, the three task types, the
+routing cases and the deterministic scorer: `references/routing.md`,
+`references/tree-of-thoughts.md`, `references/got-primitives.md`,
+`references/task-code-gen.md`, `references/task-research.md`,
+`references/task-debug.md`.
+
 ## Graph of Operations (when one answer is not enough)
 
 One answer is a sample of size one. On open-ended work — diagnosis, design,
@@ -559,6 +594,10 @@ is the deliverable type, not a word in the ask.
 | `references/debugging-root-cause.md` | Any failure, flaky behavior, regression, incident, or recurring bug: reproduce, differential diagnosis, causal chain to the root, fix at the cause's altitude, prove both ways, prevent recurrence. |
 | `references/solution-exploration.md` | Before committing to an approach: criteria first, a real option set, cheapest kill-tests, timeboxed spikes, simplest sufficient choice, legible decision record. |
 | `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the bundled `goot` binary that performs the graph mechanically. |
+| `references/tree-of-thoughts.md` | Before any multi-path reasoning run: the BFS loop and its per-task parameters, the GoO mode, the three task types, and the sanity check that a graph is worth its overhead. |
+| `references/routing.md` | When choosing between a beam of candidates and a graph that merges and loops — the five keyword groups, the test cases, and the words that must NOT trigger a graph. |
+| `references/got-primitives.md` | Before writing or running a GoO graph: the nine operations, what each one costs, and three worked examples that between them cover all nine. |
+| `references/task-code-gen.md`, `references/task-research.md`, `references/task-debug.md` | Multi-path reasoning over a concrete task: code-gen state and the fix-until-valid loop, research angles and the synthesis DAG, debug hypotheses and evidence aggregation. |
 | `references/research-taste.md` | Investigations, comparisons, literature or market scans, "what is the state of X", any synthesis from many sources. |
 | `references/design-taste.md` | Before writing markup, styles, or component code for anything a human looks at; UX flows, forms, states, accessibility; UI reviews. |
 | `references/motion-taste.md` | Anything that moves: UI transitions and micro-interactions, loading states, animated charts, motion graphics and video sequences, slide builds, code-driven animation; reviews of motion. |

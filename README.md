@@ -1,6 +1,6 @@
 # Fable Thinking
 
-> The reasoning discipline of Claude Fable 5.1, distilled into an executable protocol — packaged as a Claude Code plugin with 18 domain playbooks.
+> The reasoning discipline of Claude Fable 5.1, distilled into an executable protocol — packaged as a Claude Code plugin with 24 domain playbooks.
 
 [![Fable Thinking](./web/assets/hero-dark.png)](https://api.agentwiki.cc/s/5W3EqlY05GbdU4AKHY2o4/)
 
@@ -18,7 +18,7 @@ It works across models and runtimes (Claude, Codex/GPT, Gemini, local models).
 - **Adversarial self-review** — treats your own fluent prose as a suspect, not proof.
 - **Constraint Loop** — mechanically verifies hard output constraints (banned letters, exact counts, strict formats) unit by unit, instead of rubber-stamping them.
 - **Calibrated, outcome-first delivery** — states claims with the confidence the evidence supports.
-- **18 Domain Playbooks** — specialized references for long-horizon agentic runs, subagent/runtime orchestration, coding taste, engineering standards, debugging, security, and content taste.
+- **24 Domain Playbooks** — specialized references for long-horizon agentic runs, subagent/runtime orchestration, coding taste, engineering standards, debugging, security, and content taste.
 
 ## When to use it
 
@@ -58,7 +58,7 @@ fable-thinking/
 ├── skills/
 │   └── fable-thinking/
 │       ├── SKILL.md          # The reasoning protocol
-│       ├── references/       # 18 domain playbooks + worked examples
+│       ├── references/       # 24 domain playbooks + worked examples
 │       ├── tools/goot/       # The Graph-of-Operations binary (Rust source)
 │       └── bin/goot          # Prebuilt static binary (x86-64 Linux)
 ├── scripts/
