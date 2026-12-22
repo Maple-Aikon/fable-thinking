@@ -1,0 +1,524 @@
+[
+  {
+    "name": "code_gen",
+    "task_type": null,
+    "input": "{\"task_type\": \"code-gen\", \"thoughts\": [{\"id\": \"A\", \"content\": \"alpha\", \"metrics\": {\"risk_inverted\": 0.8, \"simplicity\": 0.6, \"diagnostic_cost\": 0.9, \"likelihood\": 0.7, \"uniqueness\": 0.5}}, {\"id\": \"B\", \"content\": \"beta\", \"metrics\": {\"risk_inverted\": 0.2, \"simplicity\": 0.4, \"diagnostic_cost\": 0.3, \"likelihood\": 0.6, \"uniqueness\": 0.8}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"alpha\",\n      \"score\": 0.72,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"beta\",\n      \"score\": 0.41,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "research",
+    "task_type": null,
+    "input": "{\"task_type\": \"research\", \"thoughts\": [{\"id\": \"R1\", \"content\": \"gamma\", \"metrics\": {\"diagnostic_cost\": 0.9, \"likelihood\": 0.8, \"uniqueness\": 0.7, \"simplicity\": 0.6}}, {\"id\": \"R2\", \"content\": \"delta\", \"metrics\": {\"diagnostic_cost\": 0.4, \"likelihood\": 0.5, \"uniqueness\": 0.3, \"simplicity\": 0.2}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"R1\",\n      \"content\": \"gamma\",\n      \"score\": 0.775,\n      \"keep\": true\n    },\n    {\n      \"id\": \"R2\",\n      \"content\": \"delta\",\n      \"score\": 0.375,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"R1\",\n    \"R2\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "debug",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"D1\", \"content\": \"epsilon\", \"metrics\": {\"diagnostic_cost\": 0.8, \"likelihood\": 0.7, \"evidence_fit\": 0.9, \"simplicity\": 0.6}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"D1\",\n      \"content\": \"epsilon\",\n      \"score\": 0.77,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"D1\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "missing_metrics",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}, {\"id\": \"B\", \"content\": \"two\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"two\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "one_metric_missing",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"likelihood\": 0.9}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.64,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "out_of_range_metric",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": 1.5}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.8,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "negative_metric",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": -1}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.05,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "clamped_to_zero",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"likelihood\": -1}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.0,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "clamped_to_one",
+    "task_type": null,
+    "input": "{\"task_type\": \"code-gen\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"risk_inverted\": 1.5, \"simplicity\": 1.5, \"diagnostic_cost\": 1.5, \"likelihood\": 1.5, \"uniqueness\": 1.5}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 1.0,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "missing_metric_defaults",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"risk_inverted\": 0.1}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "empty_metrics_object",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "metric_bool_true",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": true}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.65,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "metric_bool_false",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": false}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.35,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "metric_bool_in_code_gen",
+    "task_type": null,
+    "input": "{\"task_type\": \"code-gen\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"risk_inverted\": true, \"simplicity\": true}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.75,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "duplicate_penalty",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"same\"}, {\"id\": \"B\", \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "same_id_same_content",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"same\"}, {\"id\": \"A\", \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"A\",\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"A\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "three_way_duplicate",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"same\"}, {\"id\": \"B\", \"content\": \"same\"}, {\"id\": \"C\", \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\",\n    \"C\"\n  ],\n  \"summary\": \"Selected 3/3 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_absent_vs_question_mark",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"content\": \"same\"}, {\"id\": \"?\", \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"?\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"?\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"?\",\n    \"?\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_absent_vs_null",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"content\": \"same\"}, {\"id\": null, \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"?\",\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": null,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"?\",\n    null\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_bool_true_vs_int_one",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": true, \"content\": \"same\"}, {\"id\": 1, \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": true,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": 1,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    true,\n    1\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_bool_false_vs_int_zero",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": false, \"content\": \"same\"}, {\"id\": 0, \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": false,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": 0,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    false,\n    0\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_int_vs_float",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": 7, \"content\": \"same\"}, {\"id\": 7.0, \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": 7,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": 7.0,\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    7,\n    7.0\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_int_vs_string",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": 7, \"content\": \"same\"}, {\"id\": \"7\", \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": 7,\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"7\",\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    7,\n    \"7\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_big_int",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": 12345678901234567890, \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": 12345678901234567890,\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    12345678901234567890\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_int",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": 7, \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": 7,\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    7\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_null",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": null, \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": null,\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    null\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_bool",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": true, \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": true,\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    true\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_missing",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"?\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"?\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_container",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": {\"a\": 1}, \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": {\n        \"a\": 1\n      },\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    {\n      \"a\": 1\n    }\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_boundary",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 0.15, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": -1}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.05,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_below",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 0.06, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": -1}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.05,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=0.06, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_bool_true",
+    "task_type": null,
+    "input": "{\"prune_threshold\": true, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=True, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_bool_false",
+    "task_type": null,
+    "input": "{\"prune_threshold\": false, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=False, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_null_empty_batch",
+    "task_type": null,
+    "input": "{\"prune_threshold\": null, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=None, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_int_versus_float",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 1, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=1, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_float_versus_int",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 1.0, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=1.0, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_exponent_lexeme",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 100000.0, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=100000.0, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_exponent_lexeme_low",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 1e-05, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=1e-05, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "max_keep_truncation",
+    "task_type": null,
+    "input": "{\"max_keep\": 2, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}, {\"id\": \"C\", \"content\": \"c\"}, {\"id\": \"D\", \"content\": \"d\"}, {\"id\": \"E\", \"content\": \"e\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"c\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"D\",\n      \"content\": \"d\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"E\",\n      \"content\": \"e\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/5 thoughts (threshold=0.15, max_keep=2)\"\n}\n"
+  },
+  {
+    "name": "max_keep_zero",
+    "task_type": null,
+    "input": "{\"max_keep\": 0, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/2 thoughts (threshold=0.15, max_keep=0)\"\n}\n"
+  },
+  {
+    "name": "max_keep_null",
+    "task_type": null,
+    "input": "{\"max_keep\": null, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=None)\"\n}\n"
+  },
+  {
+    "name": "max_keep_bool_true",
+    "task_type": null,
+    "input": "{\"max_keep\": true, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/2 thoughts (threshold=0.15, max_keep=True)\"\n}\n"
+  },
+  {
+    "name": "max_keep_bool_false",
+    "task_type": null,
+    "input": "{\"max_keep\": false, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/2 thoughts (threshold=0.15, max_keep=False)\"\n}\n"
+  },
+  {
+    "name": "unknown_task_type",
+    "task_type": null,
+    "input": "{\"task_type\": \"nonsense\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "missing_task_type",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "task_type_null",
+    "task_type": null,
+    "input": "{\"task_type\": null, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "stable_sort_ties",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}, {\"id\": \"C\", \"content\": \"c\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"c\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\",\n    \"C\"\n  ],\n  \"summary\": \"Selected 3/3 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "content_truncation",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "content_unicode_truncation",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "missing_content",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "empty_thoughts",
+    "task_type": null,
+    "input": "{\"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "existing_angles_ignored",
+    "task_type": null,
+    "input": "{\"existing_angles\": [\"x\", \"y\"], \"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "extra_unknown_keys",
+    "task_type": null,
+    "input": "{\"unknown_top\": 1, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"unknown_row\": 2}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "layout_indent_two",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "ensure_ascii_bmp",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"\u00e9\u4e2d\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"\\u00e9\\u4e2d\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "ensure_ascii_astral",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"\ud83d\ude00\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"\\ud83d\\ude00\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "float_lexeme_one_point_zero",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 1.0, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=1.0, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "float_lexeme_exponent_high",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 1e+16, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=1e+16, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "float_lexeme_exponent_low",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 1e-05, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=1e-05, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "float_lexeme_whole",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 100000.0, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=100000.0, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "float_lexeme_negative_zero",
+    "task_type": null,
+    "input": "{\"prune_threshold\": -0.0, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=-0.0, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "max_keep_negative_slice",
+    "task_type": null,
+    "input": "{\"max_keep\": -1, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}, {\"id\": \"C\", \"content\": \"c\"}, {\"id\": \"D\", \"content\": \"d\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"c\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"D\",\n      \"content\": \"d\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\",\n    \"C\"\n  ],\n  \"summary\": \"Selected 3/4 thoughts (threshold=0.15, max_keep=-1)\"\n}\n"
+  },
+  {
+    "name": "max_keep_negative_slice_two",
+    "task_type": null,
+    "input": "{\"max_keep\": -2, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}, {\"id\": \"C\", \"content\": \"c\"}, {\"id\": \"D\", \"content\": \"d\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"c\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"D\",\n      \"content\": \"d\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/4 thoughts (threshold=0.15, max_keep=-2)\"\n}\n"
+  },
+  {
+    "name": "max_keep_negative_slice_ten",
+    "task_type": null,
+    "input": "{\"max_keep\": -10, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}, {\"id\": \"C\", \"content\": \"c\"}, {\"id\": \"D\", \"content\": \"d\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"c\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"D\",\n      \"content\": \"d\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/4 thoughts (threshold=0.15, max_keep=-10)\"\n}\n"
+  },
+  {
+    "name": "max_keep_big_int",
+    "task_type": null,
+    "input": "{\"max_keep\": 12345678901234567890, \"thoughts\": [{\"id\": \"A\", \"content\": \"a\"}, {\"id\": \"B\", \"content\": \"b\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=12345678901234567890)\"\n}\n"
+  },
+  {
+    "name": "metric_infinity",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": Infinity}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 1.0,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "metric_neg_infinity",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": -Infinity}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.0,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "metric_nan",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": NaN}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": NaN,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_nan",
+    "task_type": null,
+    "input": "{\"prune_threshold\": NaN, \"thoughts\": [{\"id\": \"A\", \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.5,\n      \"keep\": false\n    }\n  ],\n  \"selected\": [],\n  \"summary\": \"Selected 0/1 thoughts (threshold=nan, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_nan",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": NaN, \"content\": \"one\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": NaN,\n      \"content\": \"one\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    NaN\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "content_is_array",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": [1, 2, 3]}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": [\n        1,\n        2,\n        3\n      ],\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "content_array_truncation",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84]}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": [\n        0,\n        1,\n        2,\n        3,\n        4,\n        5,\n        6,\n        7,\n        8,\n        9,\n        10,\n        11,\n        12,\n        13,\n        14,\n        15,\n        16,\n        17,\n        18,\n        19,\n        20,\n        21,\n        22,\n        23,\n        24,\n        25,\n        26,\n        27,\n        28,\n        29,\n        30,\n        31,\n        32,\n        33,\n        34,\n        35,\n        36,\n        37,\n        38,\n        39,\n        40,\n        41,\n        42,\n        43,\n        44,\n        45,\n        46,\n        47,\n        48,\n        49,\n        50,\n        51,\n        52,\n        53,\n        54,\n        55,\n        56,\n        57,\n        58,\n        59,\n        60,\n        61,\n        62,\n        63,\n        64,\n        65,\n        66,\n        67,\n        68,\n        69,\n        70,\n        71,\n        72,\n        73,\n        74,\n        75,\n        76,\n        77,\n        78,\n        79\n      ],\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "content_array_duplicate",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": [1, 2, 3]}, {\"id\": \"B\", \"content\": [1, 2, 3]}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": [\n        1,\n        2,\n        3\n      ],\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": [\n        1,\n        2,\n        3\n      ],\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "thoughts_empty_object",
+    "task_type": null,
+    "input": "{\"thoughts\": {}}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "thoughts_empty_string",
+    "task_type": null,
+    "input": "{\"thoughts\": \"\"}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_string_empty_batch",
+    "task_type": null,
+    "input": "{\"prune_threshold\": \"abc\", \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=abc, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_list_empty_batch",
+    "task_type": null,
+    "input": "{\"prune_threshold\": [1, true], \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=[1, True], max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "threshold_dict_empty_batch",
+    "task_type": null,
+    "input": "{\"prune_threshold\": {\"a\": 1}, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold={'a': 1}, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "duplicate_json_key_top_level",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 0.1, \"prune_threshold\": 0.9, \"thoughts\": []}",
+    "expected_stdout": "{\n  \"scores\": [],\n  \"selected\": [],\n  \"summary\": \"Selected 0/0 thoughts (threshold=0.9, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "duplicate_json_key_in_metrics",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": 0.1, \"diagnostic_cost\": 0.9}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.62,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "duplicate_json_key_in_thought",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"first\", \"content\": \"second\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"second\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_object_key_order",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": {\"a\": 1, \"b\": 2}, \"content\": \"same\"}, {\"id\": {\"b\": 2, \"a\": 1}, \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": {\n        \"a\": 1,\n        \"b\": 2\n      },\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": {\n        \"b\": 2,\n        \"a\": 1\n      },\n      \"content\": \"same\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    {\n      \"a\": 1,\n      \"b\": 2\n    },\n    {\n      \"b\": 2,\n      \"a\": 1\n    }\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "id_list_order",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": [1, 2], \"content\": \"same\"}, {\"id\": [2, 1], \"content\": \"same\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": [\n        1,\n        2\n      ],\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": [\n        2,\n        1\n      ],\n      \"content\": \"same\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    [\n      1,\n      2\n    ],\n    [\n      2,\n      1\n    ]\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "keep_uses_rounded_score",
+    "task_type": null,
+    "input": "{\"prune_threshold\": 0.45, \"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"one\", \"metrics\": {\"diagnostic_cost\": 0.33333333}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"one\",\n      \"score\": 0.45,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\"\n  ],\n  \"summary\": \"Selected 1/1 thoughts (threshold=0.45, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "duplicate_uses_untruncated_content",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\", \"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxone\"}, {\"id\": \"B\", \"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxtwo\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n      \"score\": 0.5,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n      \"score\": 0.5,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "duplicate_missing_vs_empty_content",
+    "task_type": null,
+    "input": "{\"thoughts\": [{\"id\": \"A\"}, {\"id\": \"B\", \"content\": \"\"}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"\",\n      \"score\": 0.25,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"\",\n      \"score\": 0.25,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"B\"\n  ],\n  \"summary\": \"Selected 2/2 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  },
+  {
+    "name": "nan_sorts_last",
+    "task_type": null,
+    "input": "{\"task_type\": \"debug\", \"thoughts\": [{\"id\": \"A\", \"content\": \"a\", \"metrics\": {\"diagnostic_cost\": 0.33333333}}, {\"id\": \"B\", \"content\": \"b\", \"metrics\": {\"diagnostic_cost\": NaN}}, {\"id\": \"C\", \"content\": \"c\", \"metrics\": {\"diagnostic_cost\": 0.2}}]}",
+    "expected_stdout": "{\n  \"scores\": [\n    {\n      \"id\": \"A\",\n      \"content\": \"a\",\n      \"score\": 0.45,\n      \"keep\": true\n    },\n    {\n      \"id\": \"B\",\n      \"content\": \"b\",\n      \"score\": NaN,\n      \"keep\": false\n    },\n    {\n      \"id\": \"C\",\n      \"content\": \"c\",\n      \"score\": 0.41,\n      \"keep\": true\n    }\n  ],\n  \"selected\": [\n    \"A\",\n    \"C\"\n  ],\n  \"summary\": \"Selected 2/3 thoughts (threshold=0.15, max_keep=3)\"\n}\n"
+  }
+]

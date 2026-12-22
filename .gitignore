@@ -4,3 +4,5 @@ demo/
 target/
 *.bak
 goot-config.json
+__pycache__/
+*.pyc
