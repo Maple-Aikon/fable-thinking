@@ -2,9 +2,12 @@
 
 Routing cases + FP/FN guards for choosing the **shape** of the search: **BFS**
 (Tree of Thoughts — a beam of candidate solutions) vs **GoO** (Graph of Operations —
-a DAG that merges partial answers and loops until valid). The default is BFS; one
-matched keyword group switches the mode to GoO. Source: the 5-Keyword Routing Rule,
-81.3% match rate on 96 candidates from session logs + daily notes (2026-08-07 verify).
+a DAG that merges partial answers and repairs weaknesses across levels). The default
+is BFS; one matched keyword group switches the mode to GoO. Source: the 5-Keyword
+Routing Rule — the rule passes its own 11 test cases (measured, see below); the
+81.3% match rate over 96 candidates is the historical measurement it is, taken
+2026-08-07 from session logs + daily notes (that dataset is not in the repo, so it
+cannot be re-measured here).
 
 ## Why 5 keywords (not exhaustive enumeration)
 
@@ -15,7 +18,7 @@ ToT và GoT cùng là structured reasoning — khác nhau ở topology: BFS = c�
 | Group | Signals | Keywords |
 |---|---|---|
 | **A. Aggregate outputs** | User muốn combine N outputs thành 1 final | `gộp`, `merge`, `compose`, `synthesis`, `synthesize`, `kết hợp`, `ghép` |
-| **B. Decompose then synthesize** | Chia task lớn → tổng hợp kết quả | `chia nhỏ rồi tổng hợp`, `phân tích` |
+| **B. Decompose then synthesize** | Chia task lớn → tổng hợp kết quả | `chia nhỏ rồi tổng hợp`, `phân tích rồi tổng hợp` |
 | **C. Iterate until valid** | Sửa / cải thiện / iterate đến khi đạt | `sửa lại`, `cải thiện`, `iterate`, `improve`, `refine` |
 | **D. Synthesize from N sources** | Tổng hợp từ nhiều nguồn dữ liệu | `tổng hợp từ`, `synthesize from`, `from N sources`, `N nguồn` |
 | **E. Parallel then merge** | Chạy parallel rồi merge | `parallel`, `rồi merge`, `rồi gộp` |
@@ -35,7 +38,7 @@ def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
         if kw in text: hits.append(('A', kw))
 
     # Group B: decompose then synthesize
-    for kw in ['chia nhỏ rồi tổng hợp', 'phân tích']:
+    for kw in ['chia nhỏ rồi tổng hợp', 'phân tích rồi tổng hợp']:
         if kw in text: hits.append(('B', kw))
 
     # Group C: iterate until valid
@@ -53,7 +56,7 @@ def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
     return 'GoO' if hits else 'BFS'
 ```
 
-## 5 routing test cases
+## 11 routing test cases
 
 ### Positive (expect GoO)
 
@@ -61,7 +64,7 @@ def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
 |---|---|---|---|
 | 1 | "Em muốn **gộp** kết quả từ 3 phương pháp" | GoO | Group A (`gộp`) |
 | 2 | "**Iterate** solution cho đến khi pass tests" | GoO | Group C (`iterate`) |
-| 3 | "**Synthesize** findings **from N** sources" | GoO | Group D (`synthesize from`) |
+| 3 | "**Synthesize** findings **from N** sources" | GoO | Group A (`synthesize`) — xem § Measured result |
 
 ### Negative (expect BFS / ToT)
 
@@ -69,14 +72,14 @@ def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
 |---|---|---|---|
 | 1 | "Anh **chọn** A, B hay C nhé?" | BFS | Decision pivot, NOT graph reasoning |
 | 2 | "Tìm bug ở function X" | BFS | Debug = code-gen-tot, not graph topology |
-| 3 | "Phân tích cú pháp từ" | BFS | `phân tích` = linguistic, not multi-angle reasoning |
+| 3 | "Phân tích cú pháp từ" | BFS | bare `phân tích` = linguistic, không phải multi-angle reasoning — Group B giờ cần cả mảnh "rồi tổng hợp" |
 
 ### Extended cases (positive — should hit GoO)
 
 1. **Multi-keyword aggregate** — *"Phân tích 5 angle research, gộp lại thành 1 synthesis"*
-   → Groups A + B match → **GoO** ✅
-2. **Validate-until-valid loop** — *"Iterate this code until it passes tests"*
-   → Group C match → **GoO** ✅
+   → Group A match (`gộp` + `synthesis`) → **GoO** ✅
+2. **Request that wants iteration** — *"Iterate this code until it passes tests"*
+   → Group C match (`iterate`) → **GoO** ✅
 3. **Parallel-then-merge** — *"Run 3 sub-agents in parallel, rồi merge results"*
    → Group E match (`parallel` + `rồi merge`) → **GoO** ✅
 
@@ -87,11 +90,53 @@ def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
 5. **Decision pivot (FP guard)** — *"Anh chọn A hay B?"*
    → No group match (`chọn` not in 5 keyword lists) → **BFS** ✅
 
+## Measured result — 11/11 pass
+
+Chạy rule **đúng như pseudocode viết ở trên** (`text = request.lower()`, `if kw in
+text`) trên cả 11 test case: **11/11 pass**. Bảng dưới liệt kê **group nào match**
+chứ không chỉ đếm — một con số tổng không tiết lộ được keyword nào đã chết.
+
+| # | Input | Expected | Matched group (keyword) | Result |
+|---|---|---|---|---|
+| P1 | "Em muốn gộp kết quả từ 3 phương pháp" | GoO | A (`gộp`) | ✅ |
+| P2 | "Iterate solution cho đến khi pass tests" | GoO | C (`iterate`) | ✅ |
+| P3 | "Synthesize findings from N sources" | GoO | A (`synthesize`) | ✅ |
+| N1 | "Anh chọn A, B hay C nhé?" | BFS | — | ✅ |
+| N2 | "Tìm bug ở function X" | BFS | — | ✅ |
+| N3 | "Phân tích cú pháp từ" | BFS | — (không còn hit Group B) | ✅ |
+| E1 | "Phân tích 5 angle research, gộp lại thành 1 synthesis" | GoO | A (`gộp`, `synthesis`) | ✅ |
+| E2 | "Iterate this code until it passes tests" | GoO | C (`iterate`) | ✅ |
+| E3 | "Run 3 sub-agents in parallel, rồi merge results" | GoO | A (`merge`) + E (`parallel`, `rồi merge`) | ✅ |
+| E4 | "Brainstorm 3 architectural approaches" | BFS | — | ✅ |
+| E5 | "Anh chọn A hay B?" | BFS | — | ✅ |
+
+**Trước khi sửa:** rule cũ (Group B có keyword bare `phân tích`) cho **10/11** —
+N3 (*"Phân tích cú pháp từ"*) hit Group B `phân tích` và bị route sang GoO, sai.
+
+**Vì sao `phân tích rồi tổng hợp` chứ không phải `phân tích ... rồi tổng hợp`:**
+matcher là substring thuần (`if kw in text`), nên `...` là **chữ thật** — một
+keyword có `...` **không bao giờ** match được request nào, và biến Group B thành
+dead group. Cái đó cũng cho 11/11 nhưng là **false pass**: keyword không bao giờ
+chạy. Keyword mới **có** chạy — *"Phân tích rồi tổng hợp thành 1 kết luận"* →
+Group B (`phân tích rồi tổng hợp`) ✅.
+
+**Lưu ý:** `chia nhỏ rồi tổng hợp` và `phân tích rồi tổng hợp` đều là **cụm liền**,
+nên request phải viết liền mới match. Group B không fire trên 11 case nào ở trên
+— đó là **đúng**: không case nào là một request "chia nhỏ rồi tổng hợp" thuần.
+
+**Một điểm khác đã đo (chưa sửa, vì nằm ngoài phạm vi task này):** pseudocode
+lowercase **text** nhưng **không** lowercase **keyword** — nên 2 keyword của Group D
+chứa chữ hoa (`from N sources`, `N nguồn`) **không bao giờ** match được text đã
+lowercase. Đó là lý do P3 route qua **Group A** (`synthesize`) chứ không phải Group D
+như "Why" cell cũ ghi — cell cũ sai cả group lẫn keyword. Sửa thì phải sửa
+consistency của matcher, và sẽ đổi hành vi routing ⇒ tác việc riêng, cần đo lại.
+
 ## FP guard — explicit excluded terms
 
 Các từ **KHÔNG trigger GoT** dù match nhẹ keyword patterns:
 - `chọn` (decision pivot — 6/6 FP trong Q3 verify, REJECTED 2026-08-07)
 - `analyze` alone (EN-only — Q3 verify showed `phân tích` VN matches but bare `analyze` does not)
+- bare `phân tích` (đã sửa 2026-12-23 — "analyse" là nghĩa rộng, fire lên request ngôn ngữ/analytic không phải multi-angle. Group B giờ đòi cả mảnh "rồi tổng hợp")
 - `best` (single-path "find the best X" — không phải graph reasoning)
 - `top N` (single-path selection — không có merge/synthesize)
 
