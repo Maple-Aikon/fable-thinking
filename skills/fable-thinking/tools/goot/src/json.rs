@@ -358,7 +358,16 @@ fn write_python_string(s: &str, out: &mut String) {
 /// and a `float` for everything else. The distinction is a fact the port
 /// must keep: `1` dumps as `1` and `1.0` dumps as `1.0`.
 pub fn is_integer_token(raw: &str) -> bool {
-    !raw.is_empty() && !raw.contains('.') && !raw.contains('e') && !raw.contains('E')
+    if raw.is_empty() || raw.contains('.') || raw.contains('e') || raw.contains('E') {
+        return false;
+    }
+    // ⚠️ Python's three non-finite literals contain none of `.`, `e` or
+    // `E`, so the test above would call them integers -- and `json.loads`
+    // gives a **float** for each of them. `NaN` is the dangerous one:
+    // a NaN id compared as an integer compares EQUAL to itself, so the
+    // thought would not count as its own duplicate, while Python's
+    // `nan != nan` is True and it does.
+    !matches!(raw, "NaN" | "Infinity" | "-Infinity")
 }
 
 /// Write a number the way Python's `json.dumps` writes it.
