@@ -26,6 +26,8 @@ USAGE\n\
   goot floor   --ask <text> (--answer <file> | --answer-text <text>)\n\
   goot shape   --from <file|dir>\n\
   goot rubric\n\
+  goot score-thoughts [--task-type code-gen|research|debug] [--threshold <f>] [--max-keep <n>]\n\
+                        Score a batch of thoughts on stdin, offline (no model call).\n\
   goot selftest\n\
 \n\
 CORE OPTIONS\n\
@@ -159,6 +161,27 @@ struct Options {
     /// the shape of the search it ran. The old flag is caught here so the
     /// user gets a pointer instead of "unknown option".
     removed_shape_flag: bool,
+    /// `goot score-thoughts --task-type <name>`: overrides the batch's
+    /// own `task_type`.
+    ///
+    /// ⚠️ A typo on the command line is rejected (exit 2) even though the
+    /// **JSON** field falls back to `debug` silently -- exactly as the
+    /// Python oracle does. A silent typo would score with the wrong
+    /// weights, which is worse than an error.
+    task_type: Option<String>,
+    /// `goot score-thoughts --threshold <f>`: overrides the batch's own
+    /// `prune_threshold`.
+    ///
+    /// The RAW TEXT is kept, not just the number: the summary echoes
+    /// Python's `str()`, and `str(1)` is "1" while `str(1.0)` is "1.0".
+    /// The text the user typed is exactly what tells them apart.
+    threshold: Option<String>,
+    /// `goot score-thoughts --max-keep <n>`: overrides the batch's own
+    /// `max_keep`.
+    ///
+    /// The raw text is kept for the same reason, and because a value beyond
+    /// `i64` is legal in the JSON field (and echoed in full).
+    max_keep: Option<String>,
 }
 
 impl Default for Options {
@@ -193,6 +216,9 @@ impl Default for Options {
             strategy: "fanout".to_string(),
             from_file: None,
             removed_shape_flag: false,
+            task_type: None,
+            threshold: None,
+            max_keep: None,
         }
     }
 }
@@ -278,6 +304,7 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
         "shape" => cmd_shape(&options),
         "rubric" => cmd_rubric(&options),
         "selftest" => cmd_selftest(&options),
+        "score-thoughts" => cmd_score_thoughts(&options),
         "version" => {
             println!("goot {}", crate::VERSION);
             0
@@ -446,6 +473,21 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                 }
             }
             "--json" => options.json = true,
+            "--task-type" => {
+                if let Some(v) = take_value("--task-type", &mut index) {
+                    options.task_type = Some(v);
+                }
+            }
+            "--threshold" => {
+                if let Some(v) = take_value("--threshold", &mut index) {
+                    options.threshold = Some(v);
+                }
+            }
+            "--max-keep" => {
+                if let Some(v) = take_value("--max-keep", &mut index) {
+                    options.max_keep = Some(v);
+                }
+            }
             "--out" => {
                 if let Some(v) = take_value("--out", &mut index) {
                     options.out = Some(v);
@@ -1098,6 +1140,93 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
     0
 }
 
+// ------------------------------------------------------ score-thoughts ----
+
+/// Score a batch of thoughts with the deterministic BFS scorer.
+///
+/// The batch arrives on **stdin** as one JSON object, and the answer goes
+/// to **stdout** as one JSON object — the same bytes the Python scorer
+/// this command replaces printed. That byte-level promise is the whole
+/// point: an agent that used to pipe a batch into the script gets the same
+/// document back.
+///
+/// The command is **offline**: no API key, no model call.
+///
+/// Exit codes: `0` success, `2` a usage or input error (which is where the
+/// oracle crashes too).
+fn cmd_score_thoughts(options: &Options) -> i32 {
+    use crate::thought_score::{self, MaxKeep, TaskType, Threshold};
+
+    let mut input = String::new();
+    if let Err(err) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input) {
+        eprintln!("goot score-thoughts: cannot read stdin: {}", err);
+        return 2;
+    }
+
+    let mut batch = match thought_score::parse_batch(&input) {
+        Ok(batch) => batch,
+        Err(err) => {
+            eprintln!("goot score-thoughts: {}", err);
+            return 2;
+        }
+    };
+
+    // The command-line flags OVERRIDE the batch's own fields.
+    if let Some(name) = &options.task_type {
+        match name.as_str() {
+            "code-gen" => batch.task_type = TaskType::CodeGen,
+            "research" => batch.task_type = TaskType::Research,
+            "debug" => batch.task_type = TaskType::Debug,
+            other => {
+                // A typo must not score with the wrong weights silently.
+                eprintln!(
+                    "goot score-thoughts: unknown --task-type {:?} — expected code-gen, research or debug",
+                    other
+                );
+                return 2;
+            }
+        }
+    }
+    if let Some(raw) = &options.threshold {
+        match raw.parse::<f64>() {
+            Ok(value) => {
+                batch.threshold = Threshold::Num {
+                    value,
+                    raw: raw.clone(),
+                };
+            }
+            Err(_) => {
+                eprintln!("goot score-thoughts: --threshold needs a number, got {:?}", raw);
+                return 2;
+            }
+        }
+    }
+    if let Some(raw) = &options.max_keep {
+        match raw.parse::<i64>() {
+            Ok(n) if n >= 0 => batch.max_keep = MaxKeep::Count(n as usize),
+            Ok(n) => batch.max_keep = MaxKeep::Negative(n),
+            Err(_) => {
+                eprintln!("goot score-thoughts: --max-keep needs an integer, got {:?}", raw);
+                return 2;
+            }
+        }
+    }
+
+    let result = thought_score::score_batch(
+        batch.task_type,
+        &batch.thoughts,
+        &batch.threshold,
+        &batch.max_keep,
+    );
+    // `to_python_pretty` is Python's `json.dumps(..., indent=2)` and it
+    // ends with the trailing newline `print()` adds.
+    print!(
+        "{}",
+        thought_score::render_document(&result).to_python_pretty()
+    );
+    0
+}
+
 // ----------------------------------------------------------------- rank ----
 
 /// Rank a scores file without any model call: normalize the scores, drop the
@@ -1725,6 +1854,46 @@ fn cmd_selftest(_options: &Options) -> i32 {
         Err(err) => check(
             &mut failures,
             &format!("the offline run failed: {}", err),
+            false,
+        ),
+    }
+
+    // --- phase 8: the offline thought scorer -------------------------------
+    // The scorer must run with no model and no API key, and its bytes must
+    // be the oracle's: a code-gen batch of two thoughts scores 0.72/0.41.
+    let batch_input = concat!(
+        "{\"task_type\": \"code-gen\", \"thoughts\": [",
+        "{\"id\": \"A\", \"content\": \"alpha\", \"metrics\": {\"risk_inverted\": 0.8, \"simplicity\": 0.6, \"diagnostic_cost\": 0.9, \"likelihood\": 0.7, \"uniqueness\": 0.5}}, ",
+        "{\"id\": \"B\", \"content\": \"beta\", \"metrics\": {\"risk_inverted\": 0.2, \"simplicity\": 0.4, \"diagnostic_cost\": 0.3, \"likelihood\": 0.6, \"uniqueness\": 0.8}}]}",
+        "\n"
+    );
+    match crate::thought_score::parse_batch(batch_input)
+        .map(|batch| {
+            crate::thought_score::score_batch(
+                batch.task_type,
+                &batch.thoughts,
+                &batch.threshold,
+                &batch.max_keep,
+            )
+        })
+        .map(|result| crate::thought_score::render_document(&result).to_python_pretty())
+    {
+        Ok(bytes) => {
+            let bytes: String = bytes;
+            check(
+                &mut failures,
+                "the scorer scores a code-gen batch (A=0.72, B=0.41)",
+                bytes.contains("\"score\": 0.72") && bytes.contains("\"score\": 0.41"),
+            );
+            check(
+                &mut failures,
+                "the scorer output ends with a newline",
+                bytes.ends_with('\n'),
+            );
+        }
+        Err(err) => check(
+            &mut failures,
+            &format!("the scorer failed: {}", err),
             false,
         ),
     }

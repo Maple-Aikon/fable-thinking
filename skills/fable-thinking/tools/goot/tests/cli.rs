@@ -1,6 +1,7 @@
 //! End-to-end checks of the command-line surface (no network, no model).
 
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -679,4 +680,107 @@ fn shape_of_a_missing_file_is_an_error() {
         &ready_config("shape-nofile2-cfg"),
     );
     assert_eq!(code, 2);
+}
+// -------------------------------------------------- score-thoughts (CLI) ----
+
+/// Spawn the real binary with stdin piped in. The command reads stdin, so
+/// the in-process `run` helper cannot feed it; a spawned process can.
+fn run_bin(args: &[&str], stdin: &str) -> (i32, String, String) {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_goot"))
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn goot");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+/// The golden vector 0 input — the code-gen batch every test here is built on.
+const CODEGEN_BATCH: &str = concat!(
+    "{\"task_type\": \"code-gen\", \"thoughts\": [",
+    "{\"id\": \"A\", \"content\": \"alpha\", \"metrics\": {\"risk_inverted\": 0.8, \"simplicity\": 0.6, \"diagnostic_cost\": 0.9, \"likelihood\": 0.7, \"uniqueness\": 0.5}}, ",
+    "{\"id\": \"B\", \"content\": \"beta\", \"metrics\": {\"risk_inverted\": 0.2, \"simplicity\": 0.4, \"diagnostic_cost\": 0.3, \"likelihood\": 0.6, \"uniqueness\": 0.8}}]}",
+    "\n"
+);
+
+#[test]
+fn score_thoughts_succeeds_with_no_api_key_configured() {
+    // The command is offline: an empty api_key in the config must not matter.
+    let config = ready_config("score-thoughts-nokey-cfg");
+    assert!(config.exists());
+    let (code, stdout, _) = run_bin(&["score-thoughts"], CODEGEN_BATCH);
+    assert_eq!(code, 0, "score-thoughts must not need a model or a key");
+    assert!(stdout.contains("\"score\": 0.72"));
+}
+
+#[test]
+fn score_thoughts_produces_the_expected_scores() {
+    let (code, stdout, _) = run_bin(&["score-thoughts"], CODEGEN_BATCH);
+    assert_eq!(code, 0);
+    // The oracle's exact bytes for this batch (golden vector 0).
+    assert!(stdout.contains("\"score\": 0.72"));
+    assert!(stdout.contains("\"score\": 0.41"));
+    assert!(stdout.contains("\"selected\": ["));
+    assert!(stdout.contains("Selected 2/2 thoughts (threshold=0.15, max_keep=3)"));
+    assert!(stdout.ends_with("}\n"));
+}
+
+#[test]
+fn score_thoughts_with_malformed_json_exits_2() {
+    let (code, _, stderr) = run_bin(&["score-thoughts"], "{not json");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("score-thoughts"));
+}
+
+#[test]
+fn score_thoughts_with_empty_stdin_exits_2() {
+    let (code, _, stderr) = run_bin(&["score-thoughts"], "");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("empty input"));
+}
+
+#[test]
+fn score_thoughts_task_type_flag_overrides_the_json_value() {
+    // The same batch under research weights: A=0.695, B=0.53 (measured).
+    let (code, stdout, _) = run_bin(&["score-thoughts", "--task-type", "research"], CODEGEN_BATCH);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("\"score\": 0.695"));
+    assert!(stdout.contains("\"score\": 0.53"));
+    assert!(!stdout.contains("0.72"), "code-gen weights must not survive the override");
+}
+
+#[test]
+fn score_thoughts_threshold_and_max_keep_flags_override_the_json_values() {
+    let batch = concat!(
+        "{\"task_type\": \"debug\", \"thoughts\": [",
+        "{\"id\": \"D1\", \"content\": \"epsilon\", \"metrics\": {\"diagnostic_cost\": 0.8, \"likelihood\": 0.7, \"evidence_fit\": 0.9, \"simplicity\": 0.6}}]}",
+        "\n"
+    );
+    let (code, stdout, _) = run_bin(
+        &["score-thoughts", "--threshold", "0.5", "--max-keep", "1"],
+        batch,
+    );
+    assert_eq!(code, 0);
+    assert!(stdout.contains("threshold=0.5, max_keep=1"));
+    assert!(stdout.contains("\"score\": 0.77"));
+}
+
+#[test]
+fn score_thoughts_unknown_task_type_exits_2() {
+    // A typo on the command line must not score with the wrong weights silently.
+    let (code, _, stderr) = run_bin(&["score-thoughts", "--task-type", "nonsense"], CODEGEN_BATCH);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("code-gen, research or debug"));
 }
