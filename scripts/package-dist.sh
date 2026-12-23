@@ -4,11 +4,16 @@
 #   scripts/package-dist.sh
 #
 # The zip ships the skill directory as `fable-thinking/` at the root — the
-# same layout the previous release used — with three things deliberately
+# same layout the previous release used — with these things deliberately
 # left out:
 #
 #   - bin/goot-config.json  holds an API key; it is created on first run
 #   - tools/goot/target/    build artifacts, hundreds of megabytes
+#   - tools/goot/tests/golden/  dev-only: golden vectors + generator, not
+#                               on the runtime path (Task 1 packaging
+#                               decision: strip, do not ship)
+#   - tools/goot/tests/parity/  dev-only: local parity harness, needs
+#                               Python; not on the runtime path
 #   - .DS_Store / __MACOSX  macOS packaging junk
 #
 # The script verifies the result and exits non-zero if anything that must
@@ -31,6 +36,8 @@ mkdir -p "$STAGE/$NAME"
 cp -a "$SRC/." "$STAGE/$NAME/"
 
 rm -rf "$STAGE/$NAME/tools/goot/target"
+rm -rf "$STAGE/$NAME/tools/goot/tests/golden"
+rm -rf "$STAGE/$NAME/tools/goot/tests/parity"
 rm -f "$STAGE/$NAME/bin/goot-config.json"
 find "$STAGE" -name '.DS_Store' -delete
 find "$STAGE" -name '__MACOSX' -type d -prune -exec rm -rf {} +
