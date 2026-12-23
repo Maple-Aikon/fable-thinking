@@ -7,7 +7,8 @@ This reference is the **shape** layer of the protocol: how a search is laid out 
 of candidates, or a DAG of operations), what each operation costs, and when the graph is
 worth the overhead. The discipline that checks the result is in SKILL.md; the mechanical
 implementation — rubric-bound branch judging, pruning, merge — is in
-`references/graph-operations.md` and the bundled `bin/goot` binary.
+`references/graph-operations.md` and the `goot` binary (built from
+`tools/goot/` — the zip ships source, not a prebuilt binary).
 
 ## Algorithm: BFS over States
 
@@ -168,8 +169,9 @@ CHECK: any op tagged terminal (Aggregate + KeepBestN + GroundTruth) reached?
 
 ### Running the graph mechanically
 
-When the graph is worth running, do not hand-roll the fan-out: the skill ships `bin/goot`,
-which performs generate → score → attack → prune → merge with a rubric-bound judge, keeps
+When the graph is worth running, do not hand-roll the fan-out: build `bin/goot`
+from `tools/goot/` (one script, needs only a Rust toolchain), which performs
+generate → score → attack → prune → merge with a rubric-bound judge, keeps
 the branch bodies out of your transcript, and reports the shape of the run. `solve` is a
 star (N independent branches, judged, killed, pruned, merged); `graph` is a DAG (nodes are
 partial solutions, edges are `GENERATE` / `ENHANCE` / `AGGREGATE`) walked breadth-first with

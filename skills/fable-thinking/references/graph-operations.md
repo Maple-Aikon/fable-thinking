@@ -10,10 +10,11 @@ returns three options; a model asked to *score* options against a rubric and
 *kill* the weak ones behaves differently.
 
 This reference is the protocol's version of that: when to fan out, what each
-operation must do, and how to read the result honestly. The skill ships a
-standalone binary (`bin/goot`) that performs the mechanical part — it keeps the
-branch bodies out of your transcript, judges them adversarially, and refuses to
-merge anything that did not survive.
+operation must do, and how to read the result honestly. The skill ships the
+source of a standalone binary (`bin/goot`, built with `tools/goot/build.sh`)
+that performs the mechanical part — it keeps the branch bodies out of your
+transcript, judges them adversarially, and refuses to merge anything that did
+not survive.
 
 ## When to load this reference
 
@@ -104,15 +105,20 @@ it silently.
    details. Merging is where unused constraints get lost, so run the leftovers
    check on the **final** text, not on the drafts.
 
-## Running the pipeline with the bundled binary
+## Running the pipeline with goot
 
-The skill ships `goot` — a dependency-free Rust binary that performs steps
-1-6 mechanically.
+`goot` is a dependency-free Rust binary that performs steps 1-6 mechanically.
+The zip ships its **source**, not a prebuilt binary — build it once on your
+own machine:
 
-**Locating it.** It sits next to this skill:
+```bash
+<skill_dir>/tools/goot/build.sh   # installs into <skill_dir>/bin/goot
+```
+
+**Locating it.** After building, the binary sits next to this skill:
 
 ```
-<skill_dir>/bin/goot          # the binary
+<skill_dir>/bin/goot          # the binary (built by tools/goot/build.sh)
 <skill_dir>/tools/goot/       # its source, README and build script
 ```
 

@@ -8,6 +8,9 @@
 # left out:
 #
 #   - bin/goot-config.json  holds an API key; it is created on first run
+#   - bin/goot              the prebuilt binary is NOT shipped: users build
+#                           it themselves (README "Building goot"), so the
+#                           zip carries no platform-specific artifact
 #   - tools/goot/target/    build artifacts, hundreds of megabytes
 #   - tools/goot/tests/golden/  dev-only: golden vectors + generator, not
 #                               on the runtime path (Task 1 packaging
@@ -38,7 +41,8 @@ cp -a "$SRC/." "$STAGE/$NAME/"
 rm -rf "$STAGE/$NAME/tools/goot/target"
 rm -rf "$STAGE/$NAME/tools/goot/tests/golden"
 rm -rf "$STAGE/$NAME/tools/goot/tests/parity"
-rm -f "$STAGE/$NAME/bin/goot-config.json"
+rm -f "$STAGE/$NAME/bin/goot" "$STAGE/$NAME/bin/goot-config.json"
+rmdir "$STAGE/$NAME/bin" 2>/dev/null || true
 find "$STAGE" -name '.DS_Store' -delete
 find "$STAGE" -name '__MACOSX' -type d -prune -exec rm -rf {} +
 
@@ -64,11 +68,10 @@ fi
 if grep -q "__MACOSX\|\.DS_Store" <<<"$LISTING"; then
   echo "FAIL: packaging junk is inside the zip"; fail=1
 fi
-grep -q "bin/goot$" <<<"$LISTING" || { echo "FAIL: the binary is missing"; fail=1; }
+grep -q "bin/goot$" <<<"$LISTING" && { echo "FAIL: the binary is inside the zip (users build it themselves)"; fail=1; }
 grep -q "tools/goot/src/cli.rs" <<<"$LISTING" || { echo "FAIL: the goot sources are missing"; fail=1; }
 
 unzip -q "$OUT" -d "$CHECK"
-[ -x "$CHECK/$NAME/bin/goot" ] || { echo "FAIL: bin/goot lost its executable bit"; fail=1; }
 [ -x "$CHECK/$NAME/tools/goot/build.sh" ] || { echo "FAIL: build.sh lost its executable bit"; fail=1; }
 
 if [ "$fail" -eq 0 ]; then

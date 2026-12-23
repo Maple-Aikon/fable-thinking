@@ -59,8 +59,7 @@ fable-thinking/
 │   └── fable-thinking/
 │       ├── SKILL.md          # The reasoning protocol
 │       ├── references/       # 24 domain playbooks + worked examples
-│       ├── tools/goot/       # The Graph-of-Operations binary (Rust source)
-│       └── bin/goot          # Prebuilt static binary (x86-64 Linux)
+│       └── tools/goot/       # The Graph-of-Operations binary (Rust source)
 ├── scripts/
 │   └── package-dist.sh       # Rebuilds dist/fable-thinking.zip
 ├── dist/
@@ -82,14 +81,32 @@ scripts/package-dist.sh
 ```
 
 The script copies the skill into a staging directory and strips what must
-never ship — `bin/goot-config.json` (it holds an API key; the tool creates it
-on first run), `tools/goot/target/` (build artifacts) and macOS packaging
-junk — then verifies the archive and fails loudly if anything sensitive or
-unexpected is still inside it.
+never ship — `bin/goot` (no prebuilt binary; users build it themselves, see
+below), `bin/goot-config.json` (it holds an API key; the tool creates it on
+first run), `tools/goot/target/` (build artifacts), the dev-only test
+directories, and macOS packaging junk — then verifies the archive and fails
+loudly if anything sensitive or unexpected is still inside it.
 
-The `goot` binary in the zip is a static x86-64 Linux executable. On another
-platform, rebuild it with `skills/fable-thinking/tools/goot/build.sh` (needs
-a Rust toolchain, nothing else) or run the protocol by hand.
+## Building goot
+
+The zip carries **no prebuilt binary** — goot is Rust with zero dependencies,
+so you build it once on your own machine and the binary matches your platform
+exactly.
+
+Requirements: a Rust toolchain (`cargo`). Nothing else.
+
+```bash
+skills/fable-thinking/tools/goot/build.sh
+```
+
+The script builds the crate and installs the binary into
+`skills/fable-thinking/bin/goot`, which is where the skill looks for it. It
+prefers a static musl build when the musl target is available, and falls back
+to a glibc build otherwise; force either with `MODE=static` or `MODE=gnu`.
+
+If you would rather run the protocol by hand, every command has a documented
+manual procedure in `references/graph-operations.md` and
+`references/tree-of-thoughts.md`.
 
 ## Live page
 

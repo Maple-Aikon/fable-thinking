@@ -1,6 +1,6 @@
 ---
 name: fable-thinking
-description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and bundled goot binary add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space. The binary also scores a batch of candidate thoughts offline (goot score-thoughts, no LLM call) under per-task weights, and iterating until the answer is valid stays with the agent — the binary merges and repairs, and has no validator hook of its own.
+description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and the goot binary (built from `tools/goot/` with one script — no prebuilt artifact ships) add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space. The binary also scores a batch of candidate thoughts offline (goot score-thoughts, no LLM call) under per-task weights, and iterating until the answer is valid stays with the agent — the binary merges and repairs, and has no validator hook of its own.
 user-invocable: true
 when_to_use: "Invoke when a task needs careful reasoning rather than a routine answer — diagnosis, review, root-cause analysis, architecture or strategy decisions, contested claims, high-stakes writing, or output that must satisfy a mechanically checkable constraint (letter bans, word counts, acrostics, strict formats). Also worth applying to simple-looking questions: the Floor check costs three sentences and catches confident template answers. Load the matching domain playbook for long agentic runs, non-trivial code changes, debugging and root-cause investigation, choosing between approaches, system or module design, research syntheses, security-sensitive code, documents with figures or tables, user-facing surfaces, animation or motion graphics, engineering prose (commits, PRs, reviews, docs, prompts), work split across sub-agents or agent runtimes, or finding and invoking a skill."
 category: utilities
@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.12.0"
+  version: "1.13.0"
 ---
 
 # Fable Thinking
@@ -316,9 +316,9 @@ Thoughts) keeps a beam of candidate solutions and prunes it — the right shape 
 route is probably right and you want a second opinion. **GoO** (Graph of Operations) is a
 DAG of operations that can *merge* partial answers and *repair* weaknesses across levels
 — the right shape when the request needs several partial answers combined, or a fix
-repeated until it passes. The iteration itself is the **agent-side protocol**; the bundled
-binary merges and repairs, and has **no validator hook**, so it runs no validate loop
-of its own.
+repeated until it passes. The iteration itself is the **agent-side protocol**; the goot
+binary (built yourself — see README, "Building goot") merges and repairs, and has **no
+validator hook**, so it runs no validate loop of its own.
 
 Default is BFS. Switch to GoO when the request matches any one of these keyword groups:
 
@@ -381,13 +381,15 @@ merge**, with each operation doing one job.
 - **CHECK** the merged text against the Floor's leftovers — merging is exactly
   where unused constraints disappear.
 
-**This skill ships a binary that does the mechanical part**: `bin/goot`
-(dependency-free Rust; source and build script in `tools/goot/`). It runs the
-whole graph, keeps the branch bodies out of your transcript, and returns the
-answer, the score table, the attack report, the trace and a deterministic
-leftovers check. The API key, the base URL and the model live in one file
-next to the binary — `bin/goot-config.json` — which the first run creates:
-there are no key flags and no environment variables.
+**A dependency-free Rust binary does the mechanical part**: `bin/goot`
+(source and build script in `tools/goot/`; build it yourself with
+`tools/goot/build.sh` — the zip ships no prebuilt binary, so the artifact
+matches your platform). It runs the whole graph, keeps the branch bodies out
+of your transcript, and returns the answer, the score table, the attack
+report, the trace and a deterministic leftovers check. The API key, the base
+URL and the model live in one file next to the binary —
+`bin/goot-config.json` — which the first run creates: there are no key flags
+and no environment variables.
 
 ```bash
 goot solve --goal "<end-state>" --ask "<the request>" --branches 5 --keep 2
@@ -505,8 +507,8 @@ that inventory as your verification budget. Two rules govern its use:
   compiler, a test run, or a search could settle in seconds is never settled by reasoning
   alone. Manual unit-by-unit verification is the fallback for capability-poor runtimes,
   not a substitute where tools exist.
-- **A shipped tool beats a manual procedure.** This skill ships `bin/goot` (source in
-  `tools/goot/`). When a task matches the graph-of-operations playbook, run the tool instead
+- **A built tool beats a manual procedure.** goot (`bin/goot`, built from
+  `tools/goot/` with `build.sh`) ships as source, not as a prebuilt binary. When a task matches the graph-of-operations playbook, build it and run the tool instead
   of hand-rolling the fan-out: it is faster, its scoring is rubric-bound rather than
   taste-bound, and its branch bodies stay out of the transcript.
 - **Checkable work runs as a loop, not a single pass.** Produce → verify with the
@@ -597,7 +599,7 @@ is the deliverable type, not a word in the ask.
 | `references/engineering-standards.md` | Writing or reviewing non-trivial code; any module, service, schema, API, or infrastructure design; design reviews: principles, code standards, system design standards, review checklist. |
 | `references/debugging-root-cause.md` | Any failure, flaky behavior, regression, incident, or recurring bug: reproduce, differential diagnosis, causal chain to the root, fix at the cause's altitude, prove both ways, prevent recurrence. |
 | `references/solution-exploration.md` | Before committing to an approach: criteria first, a real option set, cheapest kill-tests, timeboxed spikes, simplest sufficient choice, legible decision record. |
-| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the bundled `goot` binary that performs the graph mechanically. |
+| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the `goot` binary (built from `tools/goot/`) that performs the graph mechanically. |
 | `references/tree-of-thoughts.md` | Before any multi-path reasoning run: the BFS loop and its per-task parameters, the GoO mode, the three task types, the offline deterministic scorer (`goot score-thoughts` — scores a batch of thoughts with no LLM call), and the sanity check that a graph is worth its overhead. |
 | `references/routing.md` | When choosing between a beam of candidates and a graph that merges and repairs — the five keyword groups, the test cases, and the words that must NOT trigger a graph. |
 | `references/got-primitives.md` | Before writing or running a GoO graph: the nine operations, what each one costs, and three worked examples that between them cover all nine. |
