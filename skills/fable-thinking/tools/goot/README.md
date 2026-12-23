@@ -218,6 +218,6 @@ aarch64 box builds aarch64.
 ## Tests
 
 ```bash
-cargo test        # 111 tests: parser, rubric, prompts, engine, graph, shape, rank, judge, config, CLI
+cargo test        # 174 tests: parser, rubric, prompts, engine, graph, shape, rank, judge, config, CLI
 cargo run -- selftest   # end-to-end run against a built-in fake model
 ```

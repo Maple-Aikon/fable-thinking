@@ -29,7 +29,7 @@ OUT="$ROOT/dist/fable-thinking.zip"
 NAME="fable-thinking"
 
 [ -d "$SRC" ] || { echo "missing skill dir: $SRC" >&2; exit 1; }
-command -v zip >/dev/null 2>&1 || { echo "zip is not installed" >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 is not installed" >&2; exit 1; }
 
 STAGE="$(mktemp -d)"
 CHECK="$(mktemp -d)"
@@ -48,7 +48,19 @@ find "$STAGE" -name '__MACOSX' -type d -prune -exec rm -rf {} +
 
 mkdir -p "$ROOT/dist"
 rm -f "$OUT"
-( cd "$STAGE" && zip -q -r -X "$OUT" "$NAME" )
+if command -v zip >/dev/null 2>&1; then
+  ( cd "$STAGE" && zip -q -r -X "$OUT" "$NAME" )
+else
+  python3 - "$STAGE" "$OUT" "$NAME" <<'PY'
+import os, sys, zipfile
+stage, out, name = sys.argv[1], sys.argv[2], sys.argv[3]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+    for root, dirs, files in os.walk(os.path.join(stage, name)):
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            zf.write(p, os.path.relpath(p, stage))
+PY
+fi
 
 echo "=== wrote $OUT ==="
 unzip -l "$OUT" | tail -1
