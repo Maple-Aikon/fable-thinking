@@ -15,6 +15,17 @@ Each primitive extends `Operation` (lines 38-152 of operations.py). All primitiv
 
 ## The 9 Primitives
 
+> **Bundled binary vs upstream.** Bảng dưới là contract của **upstream GoO**
+> (`graph-of-thoughts`). Binary đi kèm (`bin/goot`) implement **5 / 9**:
+> `Generate`, `Score`, `Aggregate`, `KeepBestN` (prune) và `Improve`
+> (`ENHANCE` — một child giữ route của parent và **repair weakness** đã biết).
+> Bốn primitive còn lại — **`KeepValid`**, **`Selector`**, **`ValidateAndImprove`**,
+> **`GroundTruth`** — **binary không có validator hook**, nên phải do Python /
+> agent-side thực hiện: không có validate → fail → improve → revalidate cycle
+> nào chạy bên trong `bin/goot`. (Binary **có** retry: `src/llm.rs` retry lỗi
+> transport/http-5xx, `src/engine.rs` retry để đa dạng hóa — nhưng đó không phải
+> validate loop.)
+
 | # | Primitive | Signature | Inputs | Outputs | When to use |
 |---|---|---|---|---|---|
 | 1 | **Generate** | `Generate(num_branches_prompt=1, num_branches_response=1)` | Predecessor thoughts (or initial state) | N new thoughts | Start of reasoning, fan-out |
@@ -194,4 +205,4 @@ def got_fix_code_loop(buggy_code: str, validator_fn: Callable[[Dict], bool]) -> 
 - `references/routing.md` — the 5-Keyword Routing Rule that selects the mode (BFS vs GoO)
 - `references/graph-operations.md` — the mechanical graph and the `goot` binary that runs it
 - `references/task-code-gen.md`, `references/task-research.md`, `references/task-debug.md` — the three task types this contract serves
-- `scripts/evaluate_thought.py` — deterministic scorer, no LLM call
+- `goot score-thoughts --task-type <type> < batch.json` — deterministic scorer, no LLM call

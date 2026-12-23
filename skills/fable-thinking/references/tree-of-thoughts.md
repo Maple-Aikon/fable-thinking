@@ -31,6 +31,16 @@ FOR step in 1..MAX_DEPTH:
 | N_SELECT | 2 | 2-3 | 2-3 | Beam width (kept candidates) |
 | MAX_DEPTH | 3 | 3-4 | 4 | Max iteration steps |
 
+**Scorer weights (per task)** — the deterministic scorer `goot score-thoughts`
+weighs the five BFS metrics differently per task type; these are the exact
+weight tables it uses:
+
+| Task type | Weights |
+|---|---|
+| code-gen | `risk_inverted` .25 · `simplicity` .25 · `diagnostic_cost` .20 · `likelihood` .20 · `uniqueness` .10 |
+| research | `diagnostic_cost` .30 · `likelihood` .30 · `uniqueness` .25 · `simplicity` .15 |
+| debug | `diagnostic_cost` .30 · `likelihood` .35 · `evidence_fit` .25 · `simplicity` .10 |
+
 ### Phase Details
 
 **Generate** — The agent reasons about possible next steps. No tool calls needed; use your own reasoning. Optionally escalate to a stronger reasoner if the problem demands reasoning beyond your capacity. Each thought must be an actionable next step, not a vague idea.
@@ -49,8 +59,14 @@ reading whole sources into the transcript; your runtime's context tools (`ctx_in
 disclosure decides which sources to index and which to search — that is what keeps the
 budget: `references/token-economy.md`.
 
-**Deterministic scoring** — `scripts/evaluate_thought.py` scores a batch of thoughts without
-any LLM call. Per task type it weights the metrics differently (debug: `diagnostic_cost`
+**Deterministic scoring** — `goot score-thoughts` scores a batch of thoughts without
+any LLM call:
+
+```bash
+goot score-thoughts --task-type debug < batch.json
+```
+
+Per task type it weights the metrics differently (debug: `diagnostic_cost`
 .30, `likelihood` .35, `evidence_fit` .25, `simplicity` .10; code-gen: `risk_inverted`
 .25, `simplicity` .25, `diagnostic_cost` .20, `likelihood` .20, `uniqueness` .10;
 research: `diagnostic_cost` .30, `likelihood` .30, `uniqueness` .25, `simplicity` .15).
@@ -59,7 +75,7 @@ thought, and the selected ids — a scorer you can run before you spend a token.
 
 ## Algorithm: Graph of Operations (GoO mode)
 
-Mở rộng BFS section trên. Khi bài toán cần **gộp / chia nhỏ rồi tổng hợp / sửa đến khi hợp lệ**, ToT BFS bị giới hạn vì cây suy nghĩ không có cạnh hợp nhất. GoT thay cây bằng **đồ thị có hướng** (Directed Acyclic Graph — DAG) của các thao tác — gọi là **Graph of Operations (GoO)**.
+Mở rộng BFS section trên. Khi bài toán cần **gộp / chia nhỏ rồi tổng hợp / sửa đến khi hợp lệ**, ToT BFS bị giới hạn vì cây suy nghĩ không có cạnh hợp nhất. GoT thay cây bằng **đồ thị có hướng** (Directed Acyclic Graph — DAG) của các thao tác — gọi là **Graph of Operations (GoO)**. Lưu ý: "sửa đến khi hợp lệ" là **request của user** (mode-selection signal); vòng iterate đó chạy ở **tầng protocol (agent-side)** — binary đi kèm merge partial answers và repair weaknesses across levels, **không có validator hook**.
 
 ### GoO definition
 
@@ -94,6 +110,11 @@ Controller duyệt GoO theo **topological order** (DFS/BFS qua DAG). Tại mỗi
 
 ### 9 Primitives
 
+Bảng dưới là contract của **upstream GoO** (`graph-of-thoughts`). Binary đi kèm
+(`bin/goot`) implement **5**: `Generate`, `Score`, `Aggregate`, `KeepBestN`, `Improve`.
+Bốn primitive còn lại — `KeepValid`, `Selector`, `ValidateAndImprove`, `GroundTruth` —
+**binary không có validator hook** nên phải do Python / agent-side thực hiện.
+
 | Primitive | Contract | ToT tương đương |
 |---|---|---|
 | **Generate(k, n)** | Tạo `k` thoughts, mỗi thought có `n` candidates | Generate N_GENERATE |
@@ -102,9 +123,9 @@ Controller duyệt GoO theo **topological order** (DFS/BFS qua DAG). Tại mỗi
 | **KeepBestN(n, kwargs)** | Giữ top N theo score | Select |
 | **KeepValid(validator)** | Filter giữ thoughts pass rule (no error, schema ok) | **MỚI** |
 | **Selector(predicate)** | Filter thoughts match predicate → split branches | **MỚI** |
-| **ValidateAndImprove(rule, max_iters=3)** | Loop: validate → fail → fix → revalidate (≤ 3 iter) | **MỚI** |
+| **ValidateAndImprove(rule, max_iters=3)** | Loop: validate → fail → fix → revalidate (≤ 3 iter) — **upstream protocol, binary không implement** | **MỚI** |
 | **Improve()** | Always improve (no validation gate) | **MỚI** |
-| **GroundTruth(evaluator)** | Compare output vs known answer | Solved Check |
+| **GroundTruth(evaluator)** | Compare output vs known answer — **upstream protocol, binary không implement** | Solved Check |
 
 Cite: `graph_of_thoughts/operations/__init__.py` dòng 3-13 — 9 classes exported (trừ `Operation` base). Full contract, cost per primitive, and three worked examples: `references/got-primitives.md`.
 
@@ -134,7 +155,7 @@ CHECK: any op tagged terminal (Aggregate + KeepBestN + GroundTruth) reached?
 | Primitives | Generate + Evaluate + Select (3) | 9 (covers merge / validate / improve / ground-truth) |
 | Citation | § BFS above | arXiv 2308.09687 (Besta et al., AAAI'24) |
 
-**Rule of thumb:** if user wants **1 best answer** from many parallel attempts → BFS. If user wants **N partial solutions combined into 1 final** or **fix-until-valid** → GoO.
+**Rule of thumb:** if user wants **1 best answer** from many parallel attempts → BFS. If user wants **N partial solutions combined into 1 final** or **fix-until-valid** → GoO. (Cả hai vế là **mode-selection signal** — đọc request của user, không phải mô tả việc binary làm: binary merge partial answers và repair weaknesses across levels, **không có validator hook**; vòng iterate-until-valid chạy ở tầng protocol.)
 
 **Sanity check (chống "dùng dao mổ bò giết gà"):** Before starting GoO, verify the task actually needs Graph-of-Operations topology. If **either** condition holds, **warn the user before running** and suggest BFS instead:
 
@@ -158,10 +179,11 @@ a beam. Full playbook, rubric, branch personas and the no-binary fallback:
 The scoring rubric the binary enforces is not the same as the BFS rubric above, and they
 are not interchangeable: the binary scores six dimensions — `goal_fidelity` (.30),
 `mechanism` (.25), `evidence` (.20), `risk` (.10), `cost` (.10), `novelty` (.05) — on a
-0-5 scale, while `scripts/evaluate_thought.py` scores the five BFS metrics above on a 0-1
+0-5 scale, while `goot score-thoughts` scores the five BFS metrics above on a 0-1
 scale for a single task type. Use the binary when the question is "which of several
-branches is better"; use the script when the question is "which of several candidate
-next-steps is worth pursuing under this task's own weights".
+branches is better"; use `goot score-thoughts --task-type <type> < batch.json` when the
+question is "which of several candidate next-steps is worth pursuing under this task's
+own weights".
 
 ## Task: code-gen-tot
 
@@ -319,4 +341,4 @@ Always present results with:
 - `references/task-research.md` — research angles, source-quality gauge, the GoT synthesis DAG
 - `references/task-debug.md` — hypothesis generation, diagnostic-cost scoring, the GoT debug DAG
 - `references/graph-operations.md` — the mechanical graph and the `goot` binary
-- `scripts/evaluate_thought.py` — deterministic scorer, no LLM call
+- `goot score-thoughts --task-type <type> < batch.json` — deterministic scorer, no LLM call
