@@ -6,3 +6,4 @@ target/
 goot-config.json
 __pycache__/
 *.pyc
+skills/fable-thinking/bin/goot
