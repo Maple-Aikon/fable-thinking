@@ -125,9 +125,9 @@ own machine:
 Resolve `<skill_dir>` as the directory containing `SKILL.md` (Claude Code
 plugin: `$CLAUDE_PLUGIN_ROOT`; zeroclaw:
 `~/.zeroclaw/shared/skills/<bundle>/fable-thinking`; anywhere else: the path
-the skill was installed to). The shipped binary is static x86-64 Linux; on
-another platform rebuild it with `<skill_dir>/tools/goot/build.sh` (needs a Rust
-toolchain, nothing else) or run the protocol by hand below.
+the skill was installed to). Build it on your own machine with
+`<skill_dir>/tools/goot/build.sh` (needs a Rust toolchain, nothing else) —
+the binary matches your platform — or run the protocol by hand below.
 
 **Model access.** The binary talks to any OpenAI-compatible endpoint. The API
 key, the base URL and the model live in **one file, next to the binary**:

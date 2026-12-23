@@ -182,20 +182,21 @@ K, and reports every drop with its reason. That is the path for a harness
 whose judge lives outside this binary — score the branches with the model you
 already have, then let the tool do the selection.
 
-## Rebuilding for another platform
+## Building for your platform
 
-The shipped `bin/goot` is a **static** x86-64 Linux (musl) binary: it runs on
-any x86-64 Linux regardless of the glibc version.
+The skill ships **no prebuilt binary** — build `goot` on your own machine so
+the artifact matches your platform exactly. One script, a Rust toolchain, no
+network access (the crate has zero dependencies):
 
 ```bash
-cd tools/goot
 ./build.sh                 # static musl when available, glibc otherwise
 MODE=gnu ./build.sh        # glibc
+MODE=static ./build.sh     # static musl
 ```
 
-For macOS or another architecture, build from source with cargo
-(`cargo build --release`) and drop the result in `bin/`. The crate has zero
-dependencies, so this needs no network access.
+The script installs the result into `../bin/goot`, where the skill looks for
+it. The musl target follows the host, so an x86-64 box builds x86-64 and an
+aarch64 box builds aarch64.
 
 ## Source layout
 

@@ -1,12 +1,16 @@
-# `bin/` — executables shipped with the fable-thinking skill
+# `bin/` — the fable-thinking skill's executable directory
 
-| File | What it is |
-|---|---|
-| `goot` | Graph-of-Operations Tool — the mechanical fan-out/fan-in engine for this protocol. |
+The skill ships **no prebuilt binary**. Build `goot` yourself:
 
-`goot` is a **static** x86-64 Linux (musl) binary, so it runs on any x86-64
-Linux box with no glibc version worries. It has no third-party dependencies
-and needs only `curl` on `PATH` (for the HTTPS call to the model).
+```bash
+../tools/goot/build.sh     # installs the binary here as ./goot
+```
+
+It needs only a Rust toolchain (the crate has zero dependencies, no network
+access), and `build.sh` picks the right target for your machine — static musl
+when available, glibc otherwise. The result is a single binary that runs on
+your platform with no glibc version worries; it needs only `curl` on `PATH`
+(for the HTTPS call to the model).
 
 ```bash
 ./bin/goot --help
