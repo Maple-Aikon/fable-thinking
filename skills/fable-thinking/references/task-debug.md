@@ -159,6 +159,10 @@ Khi nhiều hypotheses parallel xong cần **gộp evidence lại** (Group A), h
 
 ### GoO subgraph (DAG)
 
+*(upstream Python protocol — `bin/goot` không có validator hook, nên
+`ValidateAndImprove` / `GroundTruth` ở đây là phần agent-side, không phải
+binary)*
+
 ```
 Generate(N=5 hypotheses) → Selector(per-system-tag) → branches
                                                                 ↓
@@ -170,6 +174,10 @@ Generate(N=5 hypotheses) → Selector(per-system-tag) → branches
 ```
 
 ### Pseudocode (GoT mode)
+
+> **Upstream Python — minh họa protocol, KHÔNG phải thứ `bin/goot` chạy.** Binary
+> đi kèm **không có validator hook**: `ValidateAndImprove` và `GroundTruth` phải
+> do agent-side (Python) thực hiện. Xem `references/got-primitives.md` § The 9 Primitives.
 
 ```python
 def got_debug(symptom: str, context: dict) -> Thought:

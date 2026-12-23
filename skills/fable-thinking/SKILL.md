@@ -1,6 +1,6 @@
 ---
 name: fable-thinking
-description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and bundled goot binary add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space.
+description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and bundled goot binary add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space. The binary also scores a batch of candidate thoughts offline (goot score-thoughts, no LLM call) under per-task weights, and iterating until the answer is valid stays with the agent — the binary merges and repairs, and has no validator hook of its own.
 user-invocable: true
 when_to_use: "Invoke when a task needs careful reasoning rather than a routine answer — diagnosis, review, root-cause analysis, architecture or strategy decisions, contested claims, high-stakes writing, or output that must satisfy a mechanically checkable constraint (letter bans, word counts, acrostics, strict formats). Also worth applying to simple-looking questions: the Floor check costs three sentences and catches confident template answers. Load the matching domain playbook for long agentic runs, non-trivial code changes, debugging and root-cause investigation, choosing between approaches, system or module design, research syntheses, security-sensitive code, documents with figures or tables, user-facing surfaces, animation or motion graphics, engineering prose (commits, PRs, reviews, docs, prompts), work split across sub-agents or agent runtimes, or finding and invoking a skill."
 category: utilities
@@ -314,24 +314,28 @@ forming automatically:
 Two shapes of multi-path reasoning, and they cost different amounts. **BFS** (Tree of
 Thoughts) keeps a beam of candidate solutions and prunes it — the right shape when one
 route is probably right and you want a second opinion. **GoO** (Graph of Operations) is a
-DAG of operations that can *merge* partial answers and *loop* until the result
-validates — the right shape when the request needs several partial answers combined, or
-a fix repeated until it passes.
+DAG of operations that can *merge* partial answers and *repair* weaknesses across levels
+— the right shape when the request needs several partial answers combined, or a fix
+repeated until it passes. The iteration itself is the **agent-side protocol**; the bundled
+binary merges and repairs, and has **no validator hook**, so it runs no validate loop
+of its own.
 
 Default is BFS. Switch to GoO when the request matches any one of these keyword groups:
 
 | Group | Signals | Keywords |
 |---|---|---|
 | **A. Aggregate outputs** | combine N outputs into one final | `gộp`, `merge`, `compose`, `synthesis`, `synthesize`, `kết hợp`, `ghép` |
-| **B. Decompose then synthesize** | split a big task, then combine the results | `chia nhỏ rồi tổng hợp`, `phân tích` |
+| **B. Decompose then synthesize** | split a big task, then combine the results | `chia nhỏ rồi tổng hợp`, `phân tích rồi tổng hợp` |
 | **C. Iterate until valid** | fix, improve or iterate until it passes | `sửa lại`, `cải thiện`, `iterate`, `improve`, `refine` |
 | **D. Synthesize from N sources** | combine evidence from many sources | `tổng hợp từ`, `synthesize from`, `from N sources`, `N nguồn` |
 | **E. Parallel then merge** | run in parallel, then merge | `parallel`, `rồi merge`, `rồi gộp` |
 
 One group match is enough. These words do **not** switch it: `chọn` (a decision pivot),
-bare `analyze`, `best`, `top N` — each is a single-path question, and a fan-out cannot
-beat one good answer. The rule was measured at 81.3% match rate over 96 real requests;
-it is a heuristic, not a semantic test, and BFS remains a safe fallback.
+bare `analyze`, bare `phân tích`, `best`, `top N` — each is a single-path question, and a
+fan-out cannot beat one good answer. The rule passes its own 11 test cases (measured);
+the 81.3% match rate over 96 real requests is the historical measurement it is, taken
+2026-08-07 (that dataset is not in the repo). It is a heuristic, not a semantic test,
+and BFS remains a safe fallback.
 
 **Check the shape is worth it.** A graph costs several times a beam, and what it buys is
 merge and loop edges. If the task has fewer than two steps, or the implied graph has
@@ -594,10 +598,10 @@ is the deliverable type, not a word in the ask.
 | `references/debugging-root-cause.md` | Any failure, flaky behavior, regression, incident, or recurring bug: reproduce, differential diagnosis, causal chain to the root, fix at the cause's altitude, prove both ways, prevent recurrence. |
 | `references/solution-exploration.md` | Before committing to an approach: criteria first, a real option set, cheapest kill-tests, timeboxed spikes, simplest sufficient choice, legible decision record. |
 | `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the bundled `goot` binary that performs the graph mechanically. |
-| `references/tree-of-thoughts.md` | Before any multi-path reasoning run: the BFS loop and its per-task parameters, the GoO mode, the three task types, and the sanity check that a graph is worth its overhead. |
-| `references/routing.md` | When choosing between a beam of candidates and a graph that merges and loops — the five keyword groups, the test cases, and the words that must NOT trigger a graph. |
+| `references/tree-of-thoughts.md` | Before any multi-path reasoning run: the BFS loop and its per-task parameters, the GoO mode, the three task types, the offline deterministic scorer (`goot score-thoughts` — scores a batch of thoughts with no LLM call), and the sanity check that a graph is worth its overhead. |
+| `references/routing.md` | When choosing between a beam of candidates and a graph that merges and repairs — the five keyword groups, the test cases, and the words that must NOT trigger a graph. |
 | `references/got-primitives.md` | Before writing or running a GoO graph: the nine operations, what each one costs, and three worked examples that between them cover all nine. |
-| `references/task-code-gen.md`, `references/task-research.md`, `references/task-debug.md` | Multi-path reasoning over a concrete task: code-gen state and the fix-until-valid loop, research angles and the synthesis DAG, debug hypotheses and evidence aggregation. |
+| `references/task-code-gen.md`, `references/task-research.md`, `references/task-debug.md` | Multi-path reasoning over a concrete task: code-gen state and the agent-side fix-until-valid protocol loop, research angles and the synthesis DAG, debug hypotheses and evidence aggregation. |
 | `references/research-taste.md` | Investigations, comparisons, literature or market scans, "what is the state of X", any synthesis from many sources. |
 | `references/design-taste.md` | Before writing markup, styles, or component code for anything a human looks at; UX flows, forms, states, accessibility; UI reviews. |
 | `references/motion-taste.md` | Anything that moves: UI transitions and micro-interactions, loading states, animated charts, motion graphics and video sequences, slide builds, code-driven animation; reviews of motion. |

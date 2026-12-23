@@ -86,9 +86,11 @@ Step 2 — Generate from A: ...
 
 ## GoT Mode — scenario-code-fix-loop
 
-Khi user yêu cầu **iterate / sửa lại / cải thiện / refine** cho đến khi pass (Group C keywords), BFS không đủ — cần DAG loop.
+Khi user yêu cầu **iterate / sửa lại / cải thiện / refine** cho đến khi pass (Group C keywords), BFS không đủ — cần DAG loop ở tầng protocol (xem note dưới bảng trigger).
 
 ### GoO subgraph (DAG)
+
+> **Upstream Python (protocol), không phải `bin/goot`.** `ValidateAndImprove` / `GroundTruth` là primitive của upstream `graph-of-thoughts` — binary đi kèm **không có validator hook**, nên vòng validate → fail → fix → revalidate chạy ở **agent-side**, không phải trong binary. Xem `references/got-primitives.md` § The 9 Primitives.
 
 ```
 Generate(N=3) → Score(num_errors) → KeepBestN(1) → ValidateAndImprove(max=3) → GroundTruth
@@ -117,11 +119,16 @@ def got_code_fix_loop(problem: dict) -> Thought:
 
 | Trigger phrase | Mode |
 |---|---|
-| "sửa code đến khi pass tests" | GoT (loop) |
-| "iterate this fix until valid" | GoT (loop) |
-| "improve implementation đến khi đạt Y" | GoT (loop + Score) |
+| "sửa code đến khi pass tests" | GoT (protocol loop) |
+| "iterate this fix until valid" | GoT (protocol loop) |
+| "improve implementation đến khi đạt Y" | GoT (protocol loop + Score) |
 | "refactor với N variants, pick best" | BFS (one-shot) |
 | "Brainstorm 3 approaches" | BFS (tree) |
+
+Cột **Mode** nói **shape** của search, không phải ai chạy vòng lặp: vòng
+validate → fail → fix → revalidate là **agent-side protocol**. Binary đi kèm
+**không có validator hook** — nó merge partial answers và repair weaknesses
+across levels. Xem `references/got-primitives.md` § The 9 Primitives.
 
 See `references/got-primitives.md` §ValidateAndImprove + §KeepValid for full contract.
 
