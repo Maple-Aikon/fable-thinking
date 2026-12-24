@@ -317,15 +317,18 @@ fn the_first_run_notice_never_reaches_stdout() {
     )
     .unwrap();
 
-    let out = run_bin_isolated(&[
-        "score",
-        "--candidate",
-        &candidate.display().to_string(),
-        "--goal",
-        "g",
-        "--json",
-        "--allow-degraded",
-    ]);
+    let out = run_bin_isolated_in(
+        "notice-stream-bin",
+        &[
+            "score",
+            "--candidate",
+            &candidate.display().to_string(),
+            "--goal",
+            "g",
+            "--json",
+            "--allow-degraded",
+        ],
+    );
     let (code, stdout, stderr) = out;
     assert_eq!(code, 0);
     assert!(
@@ -349,6 +352,77 @@ fn the_first_run_notice_never_reaches_stdout() {
         "stdout is not JSON: {}",
         stdout
     );
+}
+
+#[test]
+fn a_graph_search_does_not_claim_to_run_offline_on_the_first_run() {
+    // A graph search has no offline path: every node is written by the
+    // model. The first-run guard must not let it through with a notice that
+    // says "solve runs offline" and then have the command ask for a key.
+    //
+    // The first run stops at the guard (exit 0, the config file is created)
+    // -- that is the contract every model-backed command has. What must not
+    // happen is the notice saying "runs offline".
+    let (code, stdout, stderr) = run_bin_isolated_in(
+        "graph-first-run-bin",
+        &["solve", "--strategy", "graph", "--goal", "g", "--no-llm"],
+    );
+    assert_eq!(code, 0, "the first run creates the config and stops");
+    assert!(
+        !stderr.contains("runs offline"),
+        "the notice must not claim a graph search runs offline: {}",
+        stderr
+    );
+    assert!(
+        stdout.is_empty(),
+        "the first run prints no result: {}",
+        stdout
+    );
+}
+
+#[test]
+fn the_graph_command_refuses_no_llm_with_a_message_that_names_the_fanout() {
+    // The message must point at the path that does work offline, and must
+    // not tell the caller to "drop --no-llm" -- that would make it ask for
+    // a key.
+    let (code, stdout, stderr) =
+        run_bin_isolated_with_config("graph-no-llm-bin", &["graph", "--goal", "g", "--no-llm"]);
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("--strategy fanout --no-llm"),
+        "the message must name the offline path that exists: {}",
+        stderr
+    );
+    assert!(
+        !stderr.contains("drop --no-llm"),
+        "the message must not send the caller back to a key: {}",
+        stderr
+    );
+    assert!(
+        stderr.contains("set \"api_key\""),
+        "the message must say how to get the model: {}",
+        stderr
+    );
+    assert!(stdout.is_empty(), "stdout must stay empty: {}", stdout);
+}
+
+#[test]
+fn a_graph_search_with_an_empty_key_still_asks_for_one() {
+    // The other half of the same contract: with a config file that has an
+    // empty key, the graph search stops and says what it needs.
+    let dir = temp_dir("graph-empty-key");
+    let config_path = dir.join("goot-config.json");
+    fs::write(
+        &config_path,
+        "{\n  \"api_key\": \"\",\n  \"base_url\": \"http://127.0.0.1:1/v1\",\n  \"model\": \"m\"\n}\n",
+    )
+    .unwrap();
+
+    let code = run(
+        vec!["graph".to_string(), "--goal".to_string(), "g".to_string()],
+        &config_path,
+    );
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -953,8 +1027,10 @@ fn run_bin(args: &[&str], stdin: &str) -> (i32, String, String) {
 /// The real binary finds its config next to its own path, so a test that
 /// runs the shared build would depend on whatever the machine happens to
 /// have left there. A copy in a clean directory has nothing.
-fn run_bin_isolated(args: &[&str]) -> (i32, String, String) {
-    let dir = temp_dir("bin-isolated");
+fn run_bin_isolated_in(name: &str, args: &[&str]) -> (i32, String, String) {
+    // The name must be unique per call: the tests run in parallel and
+    // temp_dir removes the directory before it creates it.
+    let dir = temp_dir(name);
     let bin = dir.join("goot");
     fs::copy(env!("CARGO_BIN_EXE_goot"), &bin).unwrap();
     #[cfg(unix)]
@@ -964,7 +1040,40 @@ fn run_bin_isolated(args: &[&str]) -> (i32, String, String) {
         perms.set_mode(0o755);
         fs::set_permissions(&bin, perms).unwrap();
     }
-    let mut child = std::process::Command::new(&bin)
+    let child = std::process::Command::new(&bin)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn goot");
+    let out = child.wait_with_output().expect("wait");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+/// The same, but with a config file already next to the copy: the command
+/// gets past the first-run guard and its own message is what shows up.
+fn run_bin_isolated_with_config(name: &str, args: &[&str]) -> (i32, String, String) {
+    let dir = temp_dir(name);
+    let bin = dir.join("goot");
+    fs::copy(env!("CARGO_BIN_EXE_goot"), &bin).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&bin, perms).unwrap();
+    }
+    fs::write(
+        dir.join("goot-config.json"),
+        "{\n  \"api_key\": \"\",\n  \"base_url\": \"http://127.0.0.1:1/v1\",\n  \"model\": \"m\"\n}\n",
+    )
+    .unwrap();
+
+    let child = std::process::Command::new(&bin)
         .args(args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

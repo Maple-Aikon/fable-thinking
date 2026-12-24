@@ -279,11 +279,18 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
     // a config file that was just created has an empty "api_key". Stopping
     // here would make two states that behave the same look different.
     let needs_model = matches!(command.as_str(), "solve" | "graph");
-    // "solve" has an offline path after all -- but only the one the caller
-    // asks for with --no-llm. The candidate check stays inside cmd_solve:
-    // it knows whether the branches are there, and its message explains both
-    // ways out. Here the command only decides whether it may run at all.
-    let solve_has_offline_path = command == "solve" && options.no_llm;
+    // "solve" has an offline path after all -- but only the fan-out one, and
+    // only the one the caller asks for with --no-llm. The candidate check
+    // stays inside cmd_solve: it knows whether the branches are there, and
+    // its message explains both ways out. Here the command only decides
+    // whether it may run at all.
+    //
+    // The strategy matters: "solve --strategy graph" is a graph search, and
+    // a graph search has no offline path -- every node is written by the
+    // model. Letting it through the guard would print "solve runs offline"
+    // and then have the command ask for a key.
+    let solve_has_offline_path =
+        command == "solve" && options.no_llm && options.strategy == "fanout";
     let config = match config::load(&config_path) {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -708,11 +715,21 @@ fn cmd_graph(options: &Options, settings: &config::Config, settings_path: &Path)
         eprintln!("goot graph: --goal is required (the end-state, option-free)");
         return 2;
     }
+    if options.no_llm {
+        eprintln!(
+            "goot graph: --no-llm is not available for a graph search.\n\
+             Every node of the graph is written and judged by the model, so there is no offline \
+version of it. Use `goot solve --strategy fanout --no-llm` to score the branches you already \
+have, or set \"api_key\" in {} to let the model write the graph.",
+            settings_path.display()
+        );
+        return 2;
+    }
     let client = match build_llm(options, settings) {
         Some(client) => client,
         None => {
             eprintln!(
-                "goot graph: needs a model — set \"api_key\" in {} (or drop --no-llm).\n\
+                "goot graph: needs a model — set \"api_key\" in {}.\n\
                  Every node of the graph is written and judged by the model: there is no offline \
 version of this search.",
                 settings_path.display()

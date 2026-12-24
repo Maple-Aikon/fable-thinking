@@ -134,7 +134,8 @@ writes the branches) and `graph` (every node is written by the model) stop
 after that first run, because there is nothing for them to do offline.
 `solve --no-llm` keeps its offline path: with `--candidate` branches it
 scores them and returns the best one, and without any it explains both
-ways out.
+ways out. That path is the fan-out only — `solve --strategy graph` has no
+offline version, so `--no-llm` there says so instead of pretending.
 
 The first-run notice goes to **stderr**, always. `stdout` carries the
 command's own output, and a `--json` caller parses it.
