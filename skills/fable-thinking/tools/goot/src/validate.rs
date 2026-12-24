@@ -112,7 +112,7 @@ pub fn parse_spec(text: &str) -> Result<Vec<Rule>, Vec<String>> {
 
     if let Some(version) = root.get("version") {
         match version.as_f64() {
-            Some(v) if v == 1.0 => {}
+            Some(1.0) => {}
             Some(v) => errors.push(format!("unsupported spec version {v} (only version 1)")),
             None => errors.push("'version' must be a number".to_string()),
         }
