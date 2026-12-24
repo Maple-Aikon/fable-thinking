@@ -200,8 +200,14 @@ attack report, floor report, trace, token usage); `--out DIR` writes
 - `degraded: true` means some stage fell back: the judge output was unusable,
   the model call failed, or the tool ran with `--no-llm`. A degraded run is
   weaker evidence, and the delivery should say so.
-- The attack report's `killed_ids` is the interesting part: if nothing was
-  killed, the branches were probably variations of one idea.
+- The attack report's `killed_ids` is the interesting part — but read it
+  together with `kills`. A branch the red team **named without a reason**
+  stays alive, so `killed_ids` being empty has two very different causes:
+  the red team found nothing to kill (the branches were probably variations
+  of one idea), or it named branches and gave no reason (the attack was
+  not reasoned through — say that, do not report it as agreement).
+  `kills` lists every branch it named, with the reason it gave or an empty
+  one.
 - The floor report's `missing` list names request details the final answer
   ignored. Each one is either a trap or a constraint you dropped.
 

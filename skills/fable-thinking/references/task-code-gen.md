@@ -90,7 +90,7 @@ Khi user yêu cầu **iterate / sửa lại / cải thiện / refine** cho đế
 
 ### GoO subgraph (DAG)
 
-> **Upstream Python (protocol), không phải `bin/goot`.** `ValidateAndImprove` / `GroundTruth` là primitive của upstream `graph-of-thoughts` — binary đi kèm **không có validator hook**, nên vòng validate → fail → fix → revalidate chạy ở **agent-side**, không phải trong binary. Xem `references/got-primitives.md` § The 9 Primitives.
+> **Upstream Python (protocol), không phải `bin/goot`.** `ValidateAndImprove` / `GroundTruth` là primitive của upstream `graph-of-thoughts` — binary đi kèm **không tự chạy vòng validate → fail → fix → revalidate**, nên vòng đó chạy ở **agent-side**. (Binary có `goot validate` để kiểm tra một ràng buộc đã viết ra, nhưng không tự sửa rồi thử lại.) Xem `references/got-primitives.md` § The 9 Primitives.
 
 ```
 Generate(N=3) → Score(num_errors) → KeepBestN(1) → ValidateAndImprove(max=3) → GroundTruth
@@ -127,7 +127,7 @@ def got_code_fix_loop(problem: dict) -> Thought:
 
 Cột **Mode** nói **shape** của search, không phải ai chạy vòng lặp: vòng
 validate → fail → fix → revalidate là **agent-side protocol**. Binary đi kèm
-**không có validator hook** — nó merge partial answers và repair weaknesses
+**không tự lặp validate → fix → revalidate** (có `goot validate` để kiểm tra một ràng buộc đã viết) — nó merge partial answers và repair weaknesses
 across levels. Xem `references/got-primitives.md` § The 9 Primitives.
 
 See `references/got-primitives.md` §ValidateAndImprove + §KeepValid for full contract.

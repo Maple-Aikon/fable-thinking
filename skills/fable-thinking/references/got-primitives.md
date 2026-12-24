@@ -20,7 +20,7 @@ Each primitive extends `Operation` (lines 38-152 of operations.py). All primitiv
 > `Generate`, `Score`, `Aggregate`, `KeepBestN` (prune) và `Improve`
 > (`ENHANCE` — một child giữ route của parent và **repair weakness** đã biết).
 > Bốn primitive còn lại — **`KeepValid`**, **`Selector`**, **`ValidateAndImprove`**,
-> **`GroundTruth`** — **binary không có validator hook**, nên phải do Python /
+> **`GroundTruth`** — **binary không tự lặp validate → fix → revalidate**, nên phải do Python /
 > agent-side thực hiện: không có validate → fail → improve → revalidate cycle
 > nào chạy bên trong `bin/goot`. (Binary **có** retry: `src/llm.rs` retry lỗi
 > transport/http-5xx, `src/engine.rs` retry để đa dạng hóa — nhưng đó không phải

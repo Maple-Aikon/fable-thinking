@@ -76,7 +76,7 @@ thought, and the selected ids — a scorer you can run before you spend a token.
 
 ## Algorithm: Graph of Operations (GoO mode)
 
-Mở rộng BFS section trên. Khi bài toán cần **gộp / chia nhỏ rồi tổng hợp / sửa đến khi hợp lệ**, ToT BFS bị giới hạn vì cây suy nghĩ không có cạnh hợp nhất. GoT thay cây bằng **đồ thị có hướng** (Directed Acyclic Graph — DAG) của các thao tác — gọi là **Graph of Operations (GoO)**. Lưu ý: "sửa đến khi hợp lệ" là **request của user** (mode-selection signal); vòng iterate đó chạy ở **tầng protocol (agent-side)** — binary đi kèm merge partial answers và repair weaknesses across levels, **không có validator hook**.
+Mở rộng BFS section trên. Khi bài toán cần **gộp / chia nhỏ rồi tổng hợp / sửa đến khi hợp lệ**, ToT BFS bị giới hạn vì cây suy nghĩ không có cạnh hợp nhất. GoT thay cây bằng **đồ thị có hướng** (Directed Acyclic Graph — DAG) của các thao tác — gọi là **Graph of Operations (GoO)**. Lưu ý: "sửa đến khi hợp lệ" là **request của user** (mode-selection signal); vòng iterate đó chạy ở **tầng protocol (agent-side)** — binary đi kèm merge partial answers và repair weaknesses across levels, **không tự chạy vòng validate → fix → revalidate** (nó có `goot validate` để kiểm tra một ràng buộc đã viết ra).
 
 ### GoO definition
 
@@ -114,7 +114,7 @@ Controller duyệt GoO theo **topological order** (DFS/BFS qua DAG). Tại mỗi
 Bảng dưới là contract của **upstream GoO** (`graph-of-thoughts`). Binary đi kèm
 (`bin/goot`) implement **5**: `Generate`, `Score`, `Aggregate`, `KeepBestN`, `Improve`.
 Bốn primitive còn lại — `KeepValid`, `Selector`, `ValidateAndImprove`, `GroundTruth` —
-**binary không có validator hook** nên phải do Python / agent-side thực hiện.
+**binary không tự chạy vòng validate → fix → revalidate** nên phải do Python / agent-side thực hiện (binary chỉ có `goot validate` để kiểm tra một ràng buộc đã viết ra).
 
 | Primitive | Contract | ToT tương đương |
 |---|---|---|
@@ -156,7 +156,7 @@ CHECK: any op tagged terminal (Aggregate + KeepBestN + GroundTruth) reached?
 | Primitives | Generate + Evaluate + Select (3) | 9 (covers merge / validate / improve / ground-truth) |
 | Citation | § BFS above | arXiv 2308.09687 (Besta et al., AAAI'24) |
 
-**Rule of thumb:** if user wants **1 best answer** from many parallel attempts → BFS. If user wants **N partial solutions combined into 1 final** or **fix-until-valid** → GoO. (Cả hai vế là **mode-selection signal** — đọc request của user, không phải mô tả việc binary làm: binary merge partial answers và repair weaknesses across levels, **không có validator hook**; vòng iterate-until-valid chạy ở tầng protocol.)
+**Rule of thumb:** if user wants **1 best answer** from many parallel attempts → BFS. If user wants **N partial solutions combined into 1 final** or **fix-until-valid** → GoO. (Cả hai vế là **mode-selection signal** — đọc request của user, không phải mô tả việc binary làm: binary merge partial answers và repair weaknesses across levels, **không tự chạy vòng iterate-until-valid** (nó có `goot validate` để kiểm tra một ràng buộc đã viết ra); vòng iterate-until-valid chạy ở tầng protocol.)
 
 **Sanity check (chống "dùng dao mổ bò giết gà"):** Before starting GoO, verify the task actually needs Graph-of-Operations topology. If **either** condition holds, **warn the user before running** and suggest BFS instead:
 
