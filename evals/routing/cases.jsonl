@@ -1,0 +1,27 @@
+{"id": "p1", "request": "Em muốn gộp kết quả từ 3 phương pháp", "expected": "GoO", "expect_group": "A"}
+{"id": "p2", "request": "Iterate solution cho đến khi pass tests", "expected": "GoO", "expect_group": "C"}
+{"id": "p3", "request": "Synthesize findings from N sources", "expected": "GoO", "expect_group": "A"}
+{"id": "d1", "request": "Tổng hợp findings from 3 sources cho báo cáo", "expected": "GoO", "expect_group": "D", "note": "'from N sources' is a placeholder for a count: it must match 'from 3 sources'. Before the fix the keyword was lowercased against a lowercased text and still never matched, because the literal 'N' is not what a request writes."}
+{"id": "d2", "request": "Tổng hợp từ 5 nguồn dữ liệu khác nhau", "expected": "GoO", "expect_group": "D", "note": "'N nguồn' used to be a dead keyword for the same reason"}
+{"id": "d3", "request": "Tổng hợp từ 5 nguồn", "expected": "GoO", "expect_group": "D"}
+{"id": "d4", "request": "SYNTHESIZE FROM 3 SOURCES rồi viết báo cáo", "expected": "GoO", "expect_group": "D", "note": "uppercase request: the text is lowercased, so the keyword must be too"}
+{"id": "b1", "request": "Chia nhỏ rồi tổng hợp thành 1 kết luận", "expected": "GoO", "expect_group": "B"}
+{"id": "b2", "request": "Phân tích rồi tổng hợp kết quả 5 góc nhìn", "expected": "GoO", "expect_group": "B"}
+{"id": "e1", "request": "Run 3 sub-agents in parallel, rồi merge results", "expected": "GoO", "expect_group": "E"}
+{"id": "e2", "request": "Chạy 3 agent song song rồi gộp kết quả", "expected": "GoO", "expect_group": "E"}
+{"id": "e3", "request": "Chạy 3 agent song song rồi ghép lại", "expected": "GoO", "expect_group": "A"}
+{"id": "x1", "request": "Phân tích 5 angle research, gộp lại thành 1 synthesis", "expected": "GoO", "expect_group": "A"}
+{"id": "x2", "request": "Cải thiện code cho tới khi pass tests", "expected": "GoO", "expect_group": "C"}
+{"id": "x3", "request": "Refine the prompt until it reads well", "expected": "GoO", "expect_group": "C"}
+{"id": "n1", "request": "Anh chọn A, B hay C nhé?", "expected": "BFS"}
+{"id": "n2", "request": "Tìm bug ở function X", "expected": "BFS"}
+{"id": "n3", "request": "Phân tích cú pháp từ", "expected": "BFS"}
+{"id": "n4", "request": "Brainstorm 3 architectural approaches", "expected": "BFS"}
+{"id": "n5", "request": "Anh chọn A hay B?", "expected": "BFS"}
+{"id": "n6", "request": "Find the best Rust HTTP client", "expected": "BFS"}
+{"id": "n7", "request": "top 5 libraries for JSON parsing", "expected": "BFS"}
+{"id": "n8", "request": "Analyze the trace of the failing test", "expected": "BFS"}
+{"id": "a1", "request": "Compose the 4 reports into one memo", "expected": "GoO", "expect_group": "A"}
+{"id": "a2", "request": "Kết hợp 3 báo cáo thành 1 tài liệu", "expected": "GoO", "expect_group": "A"}
+{"id": "c1", "request": "Sửa lại đoạn này cho tới khi đọc hay", "expected": "GoO", "expect_group": "C"}
+{"id": "c2", "request": "Improve the layout until the screenshot matches the design", "expected": "GoO", "expect_group": "C"}

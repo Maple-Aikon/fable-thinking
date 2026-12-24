@@ -332,10 +332,17 @@ Default is BFS. Switch to GoO when the request matches any one of these keyword 
 
 One group match is enough. These words do **not** switch it: `chọn` (a decision pivot),
 bare `analyze`, bare `phân tích`, `best`, `top N` — each is a single-path question, and a
-fan-out cannot beat one good answer. The rule passes its own 11 test cases (measured);
-the 81.3% match rate over 96 real requests is the historical measurement it is, taken
-2026-08-07 (that dataset is not in the repo). It is a heuristic, not a semantic test,
-and BFS remains a safe fallback.
+fan-out cannot beat one good answer. It is a heuristic, not a semantic test, and BFS
+remains a safe fallback.
+
+Two details of the match matter, and both were wrong before 2026-12-24: the keyword is
+**case-folded** like the text, and `N` in a keyword is a **placeholder for a count**, so
+`from N sources` matches *"from 3 sources"* and `N nguồn` matches *"tổng hợp từ 5 nguồn"*.
+The rule is checked against labelled cases in `evals/routing/cases.jsonl`
+(27/27 pass, every keyword exercised); run `python3 evals/routing/run_routing_eval.py`
+after changing a keyword list. The 81.3% match rate over 96 real requests is a
+**historical** measurement taken 2026-08-07 with the older matcher, on a dataset that is
+not in the repo — it cannot be re-measured here and is not a current figure.
 
 **Check the shape is worth it.** A graph costs several times a beam, and what it buys is
 merge and loop edges. If the task has fewer than two steps, or the implied graph has

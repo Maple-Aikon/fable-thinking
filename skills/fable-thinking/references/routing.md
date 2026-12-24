@@ -28,6 +28,26 @@ ToT và GoT cùng là structured reasoning — khác nhau ở topology: BFS = c�
 ## Routing pseudocode
 
 ```python
+def keyword_matches(kw: str, text: str) -> bool:
+    """Does the keyword occur in the lowercased text?
+
+    Two rules, both learned the hard way:
+
+    1. The keyword is lowercased like the text. A keyword holding a capital
+       could never match a lowercased text.
+    2. A keyword may hold the placeholder `N` — "from N sources" means
+       "from several sources", so it matches "from 3 sources". The `N` is
+       replaced by a number pattern before the keyword is escaped.
+
+    A keyword without the placeholder stays a plain substring test.
+    """
+    parts = kw.lower().split(' ')
+    if 'n' not in parts:
+        return kw.lower() in text
+    rendered = [r'\d+' if p == 'n' else re.escape(p) for p in parts]
+    return re.search(r'\b' + ' '.join(rendered) + r'\b', text) is not None
+
+
 def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
     """Default BFS. Trigger GoO when ≥1 of 5 keyword sets matches."""
     text = user_request.lower()
@@ -35,26 +55,31 @@ def select_mode(user_request: str) -> Literal['BFS', 'GoO']:
 
     # Group A: aggregate outputs
     for kw in ['gộp', 'merge', 'compose', 'synthesis', 'synthesize', 'kết hợp', 'ghép']:
-        if kw in text: hits.append(('A', kw))
+        if keyword_matches(kw, text): hits.append(('A', kw))
 
     # Group B: decompose then synthesize
     for kw in ['chia nhỏ rồi tổng hợp', 'phân tích rồi tổng hợp']:
-        if kw in text: hits.append(('B', kw))
+        if keyword_matches(kw, text): hits.append(('B', kw))
 
     # Group C: iterate until valid
     for kw in ['sửa lại', 'cải thiện', 'iterate', 'improve', 'refine']:
-        if kw in text: hits.append(('C', kw))
+        if keyword_matches(kw, text): hits.append(('C', kw))
 
     # Group D: synthesize from N sources
     for kw in ['tổng hợp từ', 'synthesize from', 'from N sources', 'N nguồn']:
-        if kw in text: hits.append(('D', kw))
+        if keyword_matches(kw, text): hits.append(('D', kw))
 
     # Group E: parallel then merge
     for kw in ['parallel', 'rồi merge', 'rồi gộp']:
-        if kw in text: hits.append(('E', kw))
+        if keyword_matches(kw, text): hits.append(('E', kw))
 
     return 'GoO' if hits else 'BFS'
 ```
+
+The executable copy of this rule, with the labelled cases it is checked
+against, is `evals/routing/run_routing_eval.py`. Run it after changing any
+keyword list: it also reports which keywords no case exercises, because a
+keyword nobody exercises is a keyword that might be dead.
 
 ## 11 routing test cases
 
@@ -100,7 +125,9 @@ chứ không chỉ đếm — một con số tổng không tiết lộ được 
 |---|---|---|---|---|
 | P1 | "Em muốn gộp kết quả từ 3 phương pháp" | GoO | A (`gộp`) | ✅ |
 | P2 | "Iterate solution cho đến khi pass tests" | GoO | C (`iterate`) | ✅ |
-| P3 | "Synthesize findings from N sources" | GoO | A (`synthesize`) | ✅ |
+| P3 | "Synthesize findings from N sources" | GoO | A (`synthesize`) + D (`from N sources`) | ✅ |
+| D1 | "Tổng hợp findings from 3 sources cho báo cáo" | GoO | D (`from N sources`) | ✅ |
+| D2 | "Tổng hợp từ 5 nguồn dữ liệu khác nhau" | GoO | D (`N nguồn`) | ✅ |
 | N1 | "Anh chọn A, B hay C nhé?" | BFS | — | ✅ |
 | N2 | "Tìm bug ở function X" | BFS | — | ✅ |
 | N3 | "Phân tích cú pháp từ" | BFS | — (không còn hit Group B) | ✅ |
@@ -113,6 +140,9 @@ chứ không chỉ đếm — một con số tổng không tiết lộ được 
 **Trước khi sửa:** rule cũ (Group B có keyword bare `phân tích`) cho **10/11** —
 N3 (*"Phân tích cú pháp từ"*) hit Group B `phân tích` và bị route sang GoO, sai.
 
+**Bộ case đầy đủ:** `evals/routing/cases.jsonl` (27 case: 19 dương, 8 âm) — chạy
+`python3 evals/routing/run_routing_eval.py`.
+
 **Vì sao `phân tích rồi tổng hợp` chứ không phải `phân tích ... rồi tổng hợp`:**
 matcher là substring thuần (`if kw in text`), nên `...` là **chữ thật** — một
 keyword có `...` **không bao giờ** match được request nào, và biến Group B thành
@@ -124,12 +154,24 @@ Group B (`phân tích rồi tổng hợp`) ✅.
 nên request phải viết liền mới match. Group B không fire trên 11 case nào ở trên
 — đó là **đúng**: không case nào là một request "chia nhỏ rồi tổng hợp" thuần.
 
-**Một điểm khác đã đo (chưa sửa, vì nằm ngoài phạm vi task này):** pseudocode
-lowercase **text** nhưng **không** lowercase **keyword** — nên 2 keyword của Group D
-chứa chữ hoa (`from N sources`, `N nguồn`) **không bao giờ** match được text đã
-lowercase. Đó là lý do P3 route qua **Group A** (`synthesize`) chứ không phải Group D
-như "Why" cell cũ ghi — cell cũ sai cả group lẫn keyword. Sửa thì phải sửa
-consistency của matcher, và sẽ đổi hành vi routing ⇒ tác việc riêng, cần đo lại.
+**Đã sửa (2026-12-24):** matcher trước đây lowercase **text** nhưng **không**
+lowercase **keyword** — nên 2 keyword của Group D chứa chữ hoa (`from N sources`,
+`N nguồn`) **không bao giờ** match được text đã lowercase. Nhưng chỉ lowercase
+keyword là **chưa đủ**: `N` trong `from N sources` và `N nguồn` là **placeholder** cho
+một số đếm, và một request thật viết `from 3 sources`, không viết `from n sources`.
+Nên matcher giờ (1) lowercase keyword và (2) thay placeholder `N` bằng pattern số
+(`\d+`) trước khi escape.
+
+Hệ quả trực tiếp: **P3 route qua Group D** (`from N sources`), không phải Group A
+(`synthesize`) như trước — "Why" cell cũ sai cả group lẫn keyword, nay đúng.
+
+Bộ case có nhãn: `evals/routing/cases.jsonl` — **27/27 pass**, và mọi keyword trong
+5 nhóm đều được ít nhất một case chạm tới (harness báo cáo keyword nào không có case
+nào, để một nhóm chết không thể quay lại mà không có test đỏ).
+
+**Đo lại được không?** Con số **81.3 %** vẫn **không tái kiểm chứng được** — dataset
+96 candidates nằm ngoài repo. Thay đổi matcher đổi hành vi routing, nên con số đó
+giờ chỉ còn là **lịch sử một lần đo** trên matcher cũ, không phải thông số hiện hành.
 
 ## FP guard — explicit excluded terms
 
