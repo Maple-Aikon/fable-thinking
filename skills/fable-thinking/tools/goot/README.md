@@ -132,6 +132,12 @@ one is created with an empty `api_key`: `score` and `merge` still run, and
 say on stderr that they are scoring offline. Only `solve` (a fan-out
 writes the branches) and `graph` (every node is written by the model) stop
 after that first run, because there is nothing for them to do offline.
+`solve --no-llm` keeps its offline path: with `--candidate` branches it
+scores them and returns the best one, and without any it explains both
+ways out.
+
+The first-run notice goes to **stderr**, always. `stdout` carries the
+command's own output, and a `--json` caller parses it.
 
 `solve` offline scores the branches the caller already has: pass them with
 `--candidate` (repeatable) and the tool scores them with the heuristic,

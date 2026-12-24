@@ -280,9 +280,10 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
     // here would make two states that behave the same look different.
     let needs_model = matches!(command.as_str(), "solve" | "graph");
     // "solve" has an offline path after all -- but only the one the caller
-    // asks for with --no-llm, and only when there are branches to score.
-    let solve_has_offline_path =
-        command == "solve" && options.no_llm && !options.candidates.is_empty();
+    // asks for with --no-llm. The candidate check stays inside cmd_solve:
+    // it knows whether the branches are there, and its message explains both
+    // ways out. Here the command only decides whether it may run at all.
+    let solve_has_offline_path = command == "solve" && options.no_llm;
     let config = match config::load(&config_path) {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -304,11 +305,7 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
             }
             // Offline command: it needs no key, so it runs. The notice goes to
             // stderr, because stdout belongs to the command's own output.
-            eprintln!(
-                "goot: initialized {} — the model-backed commands (solve, graph, score, merge) \
-                 need \"api_key\" in it.",
-                config_path.display()
-            );
+            eprintln!("{}", config::init_notice_offline(&config_path, &command));
             config::Config::default()
         }
         Err(err) => {
@@ -613,7 +610,10 @@ fn cmd_solve(options: &Options, settings: &config::Config, settings_path: &Path)
         Err(err) => {
             // The model failed mid-run: there is nothing to merge, so say so
             // instead of pretending the run produced an answer.
-            eprintln!("goot solve: the model call failed ({}); nothing was produced", err);
+            eprintln!(
+                "goot solve: the model call failed ({}); nothing was produced",
+                err
+            );
             return 1;
         }
     };
@@ -696,7 +696,9 @@ fn graph_config(options: &Options) -> graph::GraphConfig {
         aggregate: options.aggregate,
         max_calls: options.max_calls.unwrap_or(defaults.max_calls).max(1),
         temperature_generate: options.temperature.unwrap_or(defaults.temperature_generate),
-        temperature_judge: options.judge_temperature.unwrap_or(defaults.temperature_judge),
+        temperature_judge: options
+            .judge_temperature
+            .unwrap_or(defaults.temperature_judge),
         diversity_threshold: options.diversity.unwrap_or(defaults.diversity_threshold),
     }
 }
@@ -726,7 +728,10 @@ version of this search.",
     let run = match graph::search(&client, config) {
         Ok(run) => run,
         Err(err) => {
-            eprintln!("goot graph: the search failed ({}); nothing was produced", err);
+            eprintln!(
+                "goot graph: the search failed ({}); nothing was produced",
+                err
+            );
             return 1;
         }
     };
@@ -1121,13 +1126,8 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
                 })
                 .filter(|(_, link)| !link.trim().is_empty())
                 .collect();
-            let prompt = crate::prompts::merge_branches(
-                &config.goal,
-                &config.ask,
-                &kept,
-                &caveats,
-                "",
-            );
+            let prompt =
+                crate::prompts::merge_branches(&config.goal, &config.ask, &kept, &caveats, "");
             match client.chat(&prompt.system, &prompt.user, config.temperature_judge) {
                 Ok(reply) => {
                     prompt_tokens += reply.prompt_tokens;
@@ -1136,7 +1136,10 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
                 }
                 Err(err) => {
                     degraded = true;
-                    eprintln!("goot merge: model call failed ({}), returning the best candidate", err);
+                    eprintln!(
+                        "goot merge: model call failed ({}), returning the best candidate",
+                        err
+                    );
                     kept[0].1.clone()
                 }
             }
@@ -1157,11 +1160,18 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
         kept_ids,
         answer: answer.clone(),
         floor: Some(report),
-        trace: vec![format!("merge: kept {} of {}", kept.len(), candidates.len())],
+        trace: vec![format!(
+            "merge: kept {} of {}",
+            kept.len(),
+            candidates.len()
+        )],
         degraded,
         prompt_tokens,
         completion_tokens,
-        llm_label: client.as_ref().map(|c| c.label()).unwrap_or_else(|| "none".to_string()),
+        llm_label: client
+            .as_ref()
+            .map(|c| c.label())
+            .unwrap_or_else(|| "none".to_string()),
     };
 
     emit_pipeline(&pipeline, options);
@@ -1230,7 +1240,10 @@ fn cmd_score_thoughts(options: &Options) -> i32 {
                 };
             }
             Err(_) => {
-                eprintln!("goot score-thoughts: --threshold needs a number, got {:?}", raw);
+                eprintln!(
+                    "goot score-thoughts: --threshold needs a number, got {:?}",
+                    raw
+                );
                 return 2;
             }
         }
@@ -1240,7 +1253,10 @@ fn cmd_score_thoughts(options: &Options) -> i32 {
             Ok(n) if n >= 0 => batch.max_keep = MaxKeep::Count(n as usize),
             Ok(n) => batch.max_keep = MaxKeep::Negative(n),
             Err(_) => {
-                eprintln!("goot score-thoughts: --max-keep needs an integer, got {:?}", raw);
+                eprintln!(
+                    "goot score-thoughts: --max-keep needs an integer, got {:?}",
+                    raw
+                );
                 return 2;
             }
         }
@@ -1326,7 +1342,13 @@ fn cmd_rank(options: &Options) -> i32 {
         let payload = Json::obj(vec![
             (
                 "kept",
-                Json::arr(result.kept.iter().map(|id| Json::string(id.as_str())).collect()),
+                Json::arr(
+                    result
+                        .kept
+                        .iter()
+                        .map(|id| Json::string(id.as_str()))
+                        .collect(),
+                ),
             ),
             (
                 "dropped",
@@ -1427,7 +1449,10 @@ fn cmd_floor(options: &Options) -> i32 {
     let report = floor::check(&ask, &answer);
     if options.json {
         let payload = Json::obj(vec![
-            ("used", Json::num((report.ask_terms.len() - report.missing.len()) as f64)),
+            (
+                "used",
+                Json::num((report.ask_terms.len() - report.missing.len()) as f64),
+            ),
             ("total", Json::num(report.ask_terms.len() as f64)),
             (
                 "missing",
@@ -1537,7 +1562,10 @@ fn cmd_rubric(_options: &Options) -> i32 {
         .collect();
     let payload = Json::obj(vec![
         ("version", Json::string(crate::VERSION)),
-        ("scale", Json::string("0-5 per dimension, weighted total 0-100")),
+        (
+            "scale",
+            Json::string("0-5 per dimension, weighted total 0-100"),
+        ),
         ("dimensions", Json::arr(dims)),
         ("personas", Json::arr(personas)),
         ("diversity_threshold", Json::num(0.55)),
@@ -1556,7 +1584,8 @@ fn cmd_selftest(_options: &Options) -> i32 {
     let fake = selftest_llm(calls.clone());
     let config = PipelineConfig {
         goal: "the API stops returning 500 after the deploy".to_string(),
-        ask: "Why does the API return 500 after the deploy, within 5 minutes of the rollout?".to_string(),
+        ask: "Why does the API return 500 after the deploy, within 5 minutes of the rollout?"
+            .to_string(),
         branches: 5,
         keep: 2,
         ..PipelineConfig::default()
@@ -1569,7 +1598,11 @@ fn cmd_selftest(_options: &Options) -> i32 {
         }
     };
 
-    check(&mut failures, "branches generated", pipeline.branches.len() == 5);
+    check(
+        &mut failures,
+        "branches generated",
+        pipeline.branches.len() == 5,
+    );
     check(
         &mut failures,
         "every branch has a score",
@@ -1603,7 +1636,11 @@ fn cmd_selftest(_options: &Options) -> i32 {
         pipeline
             .attack
             .as_ref()
-            .map(|a| a.killed_ids.iter().all(|id| !pipeline.kept_ids.contains(id)))
+            .map(|a| {
+                a.killed_ids
+                    .iter()
+                    .all(|id| !pipeline.kept_ids.contains(id))
+            })
             .unwrap_or(true),
     );
     check(
@@ -1611,11 +1648,7 @@ fn cmd_selftest(_options: &Options) -> i32 {
         "answer was produced",
         pipeline.answer.contains("MERGED"),
     );
-    check(
-        &mut failures,
-        "floor check ran",
-        pipeline.floor.is_some(),
-    );
+    check(&mut failures, "floor check ran", pipeline.floor.is_some());
     check(&mut failures, "run was not degraded", !pipeline.degraded);
 
     // --- phase 1b: the shape of that search ---------------------------------
@@ -1657,7 +1690,9 @@ fn cmd_selftest(_options: &Options) -> i32 {
             })
         } else if system.contains("red team") {
             Ok(Reply {
-                content: r#"{"killed_ids":[],"objection":"","weakest_link":"","verdict":"SURVIVES"}"#.to_string(),
+                content:
+                    r#"{"killed_ids":[],"objection":"","weakest_link":"","verdict":"SURVIVES"}"#
+                        .to_string(),
                 prompt_tokens: 1,
                 completion_tokens: 1,
             })
@@ -1808,7 +1843,11 @@ fn cmd_selftest(_options: &Options) -> i32 {
                 "the graph produced an answer",
                 run.answer.contains("MERGED"),
             );
-            check(&mut failures, "the graph run was not degraded", !run.degraded);
+            check(
+                &mut failures,
+                "the graph run was not degraded",
+                !run.degraded,
+            );
 
             // The shape report: this search really was a DAG, with the merge
             // edges a tree cannot have.
@@ -1839,9 +1878,7 @@ fn cmd_selftest(_options: &Options) -> i32 {
             check(
                 &mut failures,
                 "the graph result always carries the shape",
-                graph_result_json(&run, graph_intent)
-                    .get("shape")
-                    .is_some(),
+                graph_result_json(&run, graph_intent).get("shape").is_some(),
             );
             // The shape travels with the artifact: a later session must be
             // able to ask what shape this run had and get the same verdict.
@@ -1935,7 +1972,11 @@ fn cmd_selftest(_options: &Options) -> i32 {
                 "the offline run returned an answer",
                 !pipeline.answer.trim().is_empty(),
             );
-            check(&mut failures, "the offline run says it was degraded", pipeline.degraded);
+            check(
+                &mut failures,
+                "the offline run says it was degraded",
+                pipeline.degraded,
+            );
             check(
                 &mut failures,
                 "the offline run never claims a judge",
@@ -1985,11 +2026,7 @@ fn cmd_selftest(_options: &Options) -> i32 {
                 bytes.ends_with('\n'),
             );
         }
-        Err(err) => check(
-            &mut failures,
-            &format!("the scorer failed: {}", err),
-            false,
-        ),
+        Err(err) => check(&mut failures, &format!("the scorer failed: {}", err), false),
     }
 
     if failures.is_empty() {
@@ -2168,7 +2205,11 @@ fn emit_pipeline(pipeline: &Pipeline, options: &Options) {
             pipeline.branches.len(),
             pipeline.kept_ids.len(),
             pipeline.llm_label,
-            if pipeline.degraded { " · DEGRADED" } else { "" }
+            if pipeline.degraded {
+                " · DEGRADED"
+            } else {
+                ""
+            }
         );
         eprintln!(
             "  tokens: {} prompt + {} completion = {} total",
@@ -2208,7 +2249,16 @@ fn pipeline_json(pipeline: &Pipeline) -> Json {
 
     let attack = match &pipeline.attack {
         Some(attack) => Json::obj(vec![
-            ("killed_ids", Json::arr(attack.killed_ids.iter().map(|id| Json::string(id)).collect())),
+            (
+                "killed_ids",
+                Json::arr(
+                    attack
+                        .killed_ids
+                        .iter()
+                        .map(|id| Json::string(id))
+                        .collect(),
+                ),
+            ),
             // The reason behind every kill, so the report says why a branch
             // was dropped and not only that it was.
             (
@@ -2235,7 +2285,10 @@ fn pipeline_json(pipeline: &Pipeline) -> Json {
 
     let floor = match &pipeline.floor {
         Some(report) => Json::obj(vec![
-            ("used", Json::num((report.ask_terms.len() - report.missing.len()) as f64)),
+            (
+                "used",
+                Json::num((report.ask_terms.len() - report.missing.len()) as f64),
+            ),
             ("total", Json::num(report.ask_terms.len() as f64)),
             (
                 "missing",
@@ -2258,7 +2311,16 @@ fn pipeline_json(pipeline: &Pipeline) -> Json {
         ("ask", Json::string(&pipeline.config.ask)),
         ("degraded", Json::Bool(pipeline.degraded)),
         ("llm", Json::string(&pipeline.llm_label)),
-        ("kept", Json::arr(pipeline.kept_ids.iter().map(|id| Json::string(id)).collect())),
+        (
+            "kept",
+            Json::arr(
+                pipeline
+                    .kept_ids
+                    .iter()
+                    .map(|id| Json::string(id))
+                    .collect(),
+            ),
+        ),
         ("branches", branches),
         ("scores", scores_json(&pipeline.scores)),
         ("attack", attack),
@@ -2271,7 +2333,10 @@ fn pipeline_json(pipeline: &Pipeline) -> Json {
             "usage",
             Json::obj(vec![
                 ("prompt_tokens", Json::num(pipeline.prompt_tokens as f64)),
-                ("completion_tokens", Json::num(pipeline.completion_tokens as f64)),
+                (
+                    "completion_tokens",
+                    Json::num(pipeline.completion_tokens as f64),
+                ),
             ]),
         ),
     ])
@@ -2319,10 +2384,15 @@ fn write_artifacts(pipeline: &Pipeline, dir: &str) -> Result<(), String> {
         let mut text = String::new();
         text.push_str(&format!(
             "# {} — {}\n\npersona: {}\nmax_similarity: {:.2}\nregenerated: {}\n\n",
-            branch.id, branch.persona_name, branch.persona, branch.max_similarity, branch.regenerated
+            branch.id,
+            branch.persona_name,
+            branch.persona,
+            branch.max_similarity,
+            branch.regenerated
         ));
         text.push_str(&branch.text);
-        fs::write(branches_dir.join(format!("{}.md", branch.id)), text).map_err(|e| e.to_string())?;
+        fs::write(branches_dir.join(format!("{}.md", branch.id)), text)
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

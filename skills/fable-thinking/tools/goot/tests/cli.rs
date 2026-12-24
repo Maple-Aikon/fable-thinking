@@ -161,7 +161,11 @@ fn score_runs_offline_when_the_config_file_has_an_empty_key() {
     )
     .unwrap();
     let candidate = dir.join("candidate.txt");
-    fs::write(&candidate, "because the link breaks the observed result changes").unwrap();
+    fs::write(
+        &candidate,
+        "because the link breaks the observed result changes",
+    )
+    .unwrap();
 
     let code = run(
         vec![
@@ -185,7 +189,11 @@ fn a_malformed_config_file_is_still_an_error() {
     let config_path = dir.join("goot-config.json");
     fs::write(&config_path, "{ this is not json").unwrap();
     let candidate = dir.join("candidate.txt");
-    fs::write(&candidate, "because the link breaks the observed result changes").unwrap();
+    fs::write(
+        &candidate,
+        "because the link breaks the observed result changes",
+    )
+    .unwrap();
 
     let code = run(
         vec![
@@ -198,6 +206,149 @@ fn a_malformed_config_file_is_still_an_error() {
         &config_path,
     );
     assert_eq!(code, 2, "a broken config file must stay an error");
+}
+
+#[test]
+fn merge_runs_offline_when_the_config_file_does_not_exist_yet() {
+    // merge, not just score: the two share the first-run path, and the
+    // promise in the README names both.
+    let dir = temp_dir("merge-no-config");
+    let a = dir.join("a.txt");
+    let b = dir.join("b.txt");
+    fs::write(&a, "because the link breaks the observed result changes").unwrap();
+    fs::write(&b, "therefore the risk grows and the cost stays low").unwrap();
+
+    let code = run(
+        vec![
+            "merge".to_string(),
+            "--candidate".to_string(),
+            a.display().to_string(),
+            "--candidate".to_string(),
+            b.display().to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+            "--allow-degraded".to_string(),
+        ],
+        &dir.join("goot-config.json"),
+    );
+    assert_eq!(code, 0, "merge must still produce a result offline");
+    assert!(
+        dir.join("goot-config.json").exists(),
+        "the first run must still create the config file"
+    );
+}
+
+#[test]
+fn solve_without_a_model_still_stops_on_the_first_run() {
+    // A fan-out writes the branches: there is nothing for it to do offline,
+    // so it must not pretend it ran.
+    let dir = temp_dir("solve-first-run-stops");
+    let code = run(
+        vec![
+            "solve".to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+            "--ask".to_string(),
+            "a".to_string(),
+        ],
+        &dir.join("goot-config.json"),
+    );
+    assert_eq!(
+        code, 0,
+        "the first run creates the config and stops, it does not fail"
+    );
+    assert!(dir.join("goot-config.json").exists());
+}
+
+#[test]
+fn solve_with_no_llm_and_candidates_runs_offline_on_the_first_run() {
+    // The offline path the caller asked for explicitly must work on a fresh
+    // checkout too.
+    let dir = temp_dir("solve-offline-first-run");
+    let candidate = dir.join("candidate.txt");
+    fs::write(
+        &candidate,
+        "because the link breaks the observed result changes",
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "solve".to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+            "--candidate".to_string(),
+            candidate.display().to_string(),
+            "--no-llm".to_string(),
+            "--allow-degraded".to_string(),
+        ],
+        &dir.join("goot-config.json"),
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn solve_with_no_llm_and_no_candidates_explains_both_ways_out() {
+    // No branches and no model: the message must say what to do, and the
+    // command must not pretend to have solved anything.
+    let dir = temp_dir("solve-offline-nothing");
+    let code = run(
+        vec![
+            "solve".to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+            "--no-llm".to_string(),
+        ],
+        &dir.join("goot-config.json"),
+    );
+    assert_eq!(code, 2, "there is nothing to fan out, so it is an error");
+}
+
+#[test]
+fn the_first_run_notice_never_reaches_stdout() {
+    // --json callers parse stdout. The notice belongs on stderr, and it
+    // must not claim the command needs a key when the command is about to
+    // run without one.
+    let dir = temp_dir("notice-stream");
+    let candidate = dir.join("candidate.txt");
+    fs::write(
+        &candidate,
+        "because the link breaks the observed result changes",
+    )
+    .unwrap();
+
+    let out = run_bin_isolated(&[
+        "score",
+        "--candidate",
+        &candidate.display().to_string(),
+        "--goal",
+        "g",
+        "--json",
+        "--allow-degraded",
+    ]);
+    let (code, stdout, stderr) = out;
+    assert_eq!(code, 0);
+    assert!(
+        !stdout.contains("initialized"),
+        "the first-run notice must not be on stdout: {}",
+        stdout
+    );
+    assert!(
+        stderr.contains("initialized"),
+        "the first-run notice must be on stderr: {}",
+        stderr
+    );
+    assert!(
+        !stderr.contains("score, merge need"),
+        "the notice must not claim score needs a key it does not need: {}",
+        stderr
+    );
+    // stdout must still be parseable JSON.
+    assert!(
+        stdout.trim_start().starts_with('{'),
+        "stdout is not JSON: {}",
+        stdout
+    );
 }
 
 #[test]
@@ -798,6 +949,35 @@ fn run_bin(args: &[&str], stdin: &str) -> (i32, String, String) {
     )
 }
 
+/// Run the binary in a throwaway directory, with no config file next to it.
+/// The real binary finds its config next to its own path, so a test that
+/// runs the shared build would depend on whatever the machine happens to
+/// have left there. A copy in a clean directory has nothing.
+fn run_bin_isolated(args: &[&str]) -> (i32, String, String) {
+    let dir = temp_dir("bin-isolated");
+    let bin = dir.join("goot");
+    fs::copy(env!("CARGO_BIN_EXE_goot"), &bin).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&bin, perms).unwrap();
+    }
+    let mut child = std::process::Command::new(&bin)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn goot");
+    let out = child.wait_with_output().expect("wait");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
 /// The golden vector 0 input — the code-gen batch every test here is built on.
 const CODEGEN_BATCH: &str = concat!(
     "{\"task_type\": \"code-gen\", \"thoughts\": [",
@@ -1007,8 +1187,7 @@ fn a_heuristic_score_says_what_its_number_means() {
     assert!(stdout.contains("\"meaning\""));
     // A score with no judge behind it must say so in the output itself.
     assert!(
-        stdout.contains("formal_signal_not_a_verdict")
-            || stdout.contains("judge_assessment"),
+        stdout.contains("formal_signal_not_a_verdict") || stdout.contains("judge_assessment"),
         "every score must carry what its number means: {}",
         stdout
     );

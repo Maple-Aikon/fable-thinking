@@ -60,8 +60,8 @@ impl Config {
 /// Deliberately not the current working directory — the tool is copied around
 /// (repo, bundle, PATH) and the config must follow the binary, not the shell.
 pub fn default_path() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe()
-        .map_err(|e| format!("cannot locate the goot binary: {}", e))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot locate the goot binary: {}", e))?;
     let dir = exe
         .parent()
         .ok_or_else(|| "cannot locate the goot binary's directory".to_string())?;
@@ -79,8 +79,8 @@ pub fn load(path: &Path) -> Result<Option<Config>, String> {
     if text.trim().is_empty() {
         return Ok(Some(Config::default()));
     }
-    let root = Json::parse(&text)
-        .map_err(|e| format!("{} is not valid JSON: {}", path.display(), e))?;
+    let root =
+        Json::parse(&text).map_err(|e| format!("{} is not valid JSON: {}", path.display(), e))?;
     if !matches!(root, Json::Obj(_)) {
         return Err(format!(
             "{} must contain a JSON object with \"api_key\", \"base_url\" and \"model\"",
@@ -135,6 +135,8 @@ pub fn init(path: &Path) -> Result<Config, String> {
 }
 
 /// The message shown on the first run, when the file has just been created.
+/// The notice for a command that cannot run without a model: it stops after
+/// the first run and the caller runs the command again.
 pub fn init_notice(path: &Path) -> String {
     format!(
         "goot: initialized {}\n\
@@ -145,12 +147,25 @@ pub fn init_notice(path: &Path) -> String {
     )
 }
 
+/// The notice for a command that carries on without a key. It must not
+/// contradict what the command is about to do: saying "score needs an
+/// api_key" and then scoring offline in the same breath is a lie.
+pub fn init_notice_offline(path: &Path, command: &str) -> String {
+    format!(
+        "goot: initialized {}\n\
+         goot: \"api_key\" is empty, so {command} runs offline — the heuristic scorer, not a model judge.\n\
+         goot: set \"api_key\" in that file (\"base_url\" and \"model\" already have defaults) to let a model judge it.",
+        path.display()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn temp_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("goot-config-test-{}-{}", std::process::id(), name));
+        let dir =
+            std::env::temp_dir().join(format!("goot-config-test-{}-{}", std::process::id(), name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(CONFIG_FILE_NAME)
