@@ -301,9 +301,12 @@ fn write_string(s: &str, out: &mut String) {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\n"),
-            '\r' => out.push_str("\r"),
-            '\t' => out.push_str("\t"),
+            // Control characters must be escaped: a raw newline inside a
+            // JSON string is not valid JSON, and this writer's output is
+            // sent verbatim as an HTTP request body.
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
             '\u{08}' => out.push_str("\\b"),
             '\u{0c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
@@ -881,5 +884,76 @@ trailing";
             ("c", Json::arr(vec![Json::num(2.0)])),
         ]);
         assert_eq!(value.to_json_string(), "{\"a\":1,\"b\":\"é\",\"c\":[2]}");
+    }
+
+    #[test]
+    fn the_compact_writer_escapes_control_characters() {
+        // A raw newline inside a JSON string is not valid JSON. The compact
+        // writer's bytes are sent verbatim as an HTTP request body, so an
+        // unescaped control character makes the server reject the request.
+        let value = Json::obj(vec![("s", Json::string("a\nb\tc\rd\u{08}e\u{0c}f\u{01}g"))]);
+        let out = value.to_json_string();
+        assert_eq!(out, "{\"s\":\"a\\nb\\tc\\rd\\be\\ff\\u0001g\"}");
+        // The bytes must parse back to the same string.
+        let parsed = Json::parse(&out).expect("compact output must be valid JSON");
+        assert_eq!(
+            parsed.get("s").and_then(|v| v.as_str()),
+            Some("a\nb\tc\rd\u{08}e\u{0c}f\u{01}g")
+        );
+    }
+
+    /// Every control character, not just the three JSON "specials", must be
+    /// escaped -- and the round trip must return the original string.
+    #[test]
+    fn the_compact_writer_escapes_every_control_character() {
+        for code in 0u32..0x20 {
+            let ch = char::from_u32(code).expect("control characters are valid scalars");
+            let original = format!("a{ch}b");
+            let value = Json::obj(vec![("s", Json::string(&original))]);
+            let out = value.to_json_string();
+            assert!(
+                !out.chars().any(|c| (c as u32) < 0x20),
+                "raw control character U+{code:04X} leaked into {:?}",
+                out
+            );
+            let parsed =
+                Json::parse(&out).expect("compact output with a control character must parse");
+            assert_eq!(
+                parsed.get("s").and_then(|v| v.as_str()),
+                Some(original.as_str())
+            );
+        }
+    }
+
+    /// The writer must survive quotes, backslashes and non-ASCII text --
+    /// including astral characters, which JSON encodes as a surrogate pair.
+    #[test]
+    fn the_compact_writer_survives_quotes_slashes_and_unicode() {
+        for original in [
+            "say \"hi\"",
+            "C:\\path\\to\\file",
+            "mixed \"a\\b\" and \\n literal",
+            "h\u{e9}llo w\u{f6}rld",
+            "emoji \u{1F680} and astral \u{1D11E}",
+            "combining e\u{0301} and CJK \u{4E2D}\u{6587}",
+        ] {
+            let value = Json::obj(vec![("s", Json::string(original))]);
+            let out = value.to_json_string();
+            let parsed = Json::parse(&out).expect("compact output must parse");
+            assert_eq!(parsed.get("s").and_then(|v| v.as_str()), Some(original));
+        }
+    }
+
+    #[test]
+    fn the_compact_writer_does_not_emit_a_raw_control_character() {
+        let value = Json::obj(vec![("s", Json::string("line1\nline2"))]);
+        let out = value.to_json_string();
+        for ch in out.chars() {
+            assert!(
+                (ch as u32) >= 0x20,
+                "compact JSON must not contain a raw control character: {:?}",
+                out
+            );
+        }
     }
 }
