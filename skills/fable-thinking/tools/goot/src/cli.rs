@@ -12,6 +12,7 @@ use crate::json::Json;
 use crate::llm::{ClosureLlm, CurlLlm, Llm, Reply};
 use crate::rubric::{self, Score, ScoreSource};
 use crate::shape;
+use crate::validate;
 
 pub fn usage() -> String {
     format!(
@@ -28,6 +29,9 @@ USAGE\n\
   goot rubric\n\
   goot score-thoughts [--task-type code-gen|research|debug] [--threshold <f>] [--max-keep <n>]\n\
                         Score a batch of thoughts on stdin, offline (no model call).\n\
+  goot validate --spec <file.json> --validate-input <file>\n\
+                        Check a text against a constraint spec. Exit 0 = it passes,\n\
+                        1 = it does not, 2 = the spec or input could not be read.\n\
   goot selftest\n\
 \n\
 CORE OPTIONS\n\
@@ -43,6 +47,8 @@ CORE OPTIONS\n\
   --from <file|dir>        shape: the artifact to read the shape back from.\n\
   --allow-degraded         Accept a degraded result (exit 0 instead of 3).\n\
   --answer <file>          Answer file for the floor check.\n\
+  --spec <file.json>       Constraint spec for validate.\n\
+  --validate-input <file>  Text to check with validate.\n\
   --answer-text <text>     Inline answer for the floor check.\n\
   --temperature <f>        Sampling temperature for generation (default 0.85).\n\
   --judge-temperature <f>  Sampling temperature for the judge, attack and merge\n\
@@ -157,6 +163,10 @@ struct Options {
     strategy: String,
     /// The artifact a shape is read back from: `goot shape --from <file>`.
     from_file: Option<String>,
+    /// The constraint spec for `goot validate`.
+    spec_file: Option<String>,
+    /// The text `goot validate` checks.
+    validate_input: Option<String>,
     /// The shape report is not a flag any more: `goot graph` always reports
     /// the shape of the search it ran. The old flag is caught here so the
     /// user gets a pointer instead of "unknown option".
@@ -215,6 +225,8 @@ impl Default for Options {
             max_calls: None,
             strategy: "fanout".to_string(),
             from_file: None,
+            spec_file: None,
+            validate_input: None,
             removed_shape_flag: false,
             task_type: None,
             threshold: None,
@@ -305,6 +317,7 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
         "rubric" => cmd_rubric(&options),
         "selftest" => cmd_selftest(&options),
         "score-thoughts" => cmd_score_thoughts(&options),
+        "validate" => cmd_validate(&options),
         "version" => {
             println!("goot {}", crate::VERSION);
             0
@@ -393,6 +406,16 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
             "--scores" => {
                 if let Some(v) = take_value("--scores", &mut index) {
                     options.scores_file = Some(v);
+                }
+            }
+            "--spec" => {
+                if let Some(v) = take_value("--spec", &mut index) {
+                    options.spec_file = Some(v);
+                }
+            }
+            "--validate-input" => {
+                if let Some(v) = take_value("--validate-input", &mut index) {
+                    options.validate_input = Some(v);
                 }
             }
             "--killed" => {
@@ -1415,6 +1438,66 @@ fn cmd_floor(options: &Options) -> i32 {
         return 1;
     }
     0
+}
+
+// ------------------------------------------------------------- validate ----
+
+/// Check a text against a constraint spec.
+///
+/// The Constraint Loop in the protocol is an agent-side loop: the agent
+/// repairs an answer until it satisfies the constraint. This command is the
+/// machine side of that contract -- it checks the constraints that can be
+/// stated as data, so the agent does not have to take its own word for it.
+///
+/// Exit codes: 0 the text satisfies the spec, 1 it does not, 2 the spec or
+/// the input could not be read.
+fn cmd_validate(options: &Options) -> i32 {
+    let spec_path = match options.spec_file.as_ref() {
+        Some(path) => path,
+        None => {
+            eprintln!("goot validate: --spec <file.json> is required");
+            return 2;
+        }
+    };
+    let spec_text = match fs::read_to_string(spec_path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("goot validate: cannot read {}: {}", spec_path, err);
+            return 2;
+        }
+    };
+    let rules = match validate::parse_spec(&spec_text) {
+        Ok(rules) => rules,
+        Err(errors) => {
+            eprintln!("goot validate: the spec is not usable:");
+            for err in &errors {
+                eprintln!("  - {}", err);
+            }
+            return 2;
+        }
+    };
+
+    let text = match options.validate_input.as_ref() {
+        Some(path) => match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("goot validate: cannot read {}: {}", path, err);
+                return 2;
+            }
+        },
+        None => {
+            eprintln!("goot validate: --validate-input <file> is required");
+            return 2;
+        }
+    };
+
+    let payload = validate::report_json(&text, &rules);
+    println!("{}", payload.to_json_string());
+    if payload.get("pass").and_then(|v| v.as_bool()) == Some(true) {
+        0
+    } else {
+        1
+    }
 }
 
 // --------------------------------------------------------------- rubric ----

@@ -146,6 +146,53 @@ OBSERVED only after step 3 has run on the exact delivered text. Asserted from re
 it is ASSUMED wearing OBSERVED grammar — a hallucination about your own output, the most
 avoidable kind.
 
+### The mechanical half of step 3 (`goot validate`)
+
+The loop above was agent-side only: the binary merged and repaired branches but never
+checked a constraint, so step 3 rested on the agent's own word. `goot validate` is that
+missing half — deterministic, offline, no model call:
+
+```
+goot validate --spec <file.json> --validate-input <file>
+```
+
+Exit **0** the text satisfies the spec, **1** it does not, **2** the spec or the input
+could not be read. The report is JSON: `pass`, `rules_checked`, the `counts` the rules
+were checked against, and every `violation` with its rule, what was expected and what
+was found.
+
+A spec is a JSON object with a `rules` array. The rules that can be stated as data:
+
+| kind | fields | checks |
+|---|---|---|
+| `forbidden_chars` | `chars` | these characters appear nowhere |
+| `forbidden_terms` | `terms` | these substrings do not appear (case-insensitive) |
+| `required_terms` | `terms` | these substrings do appear (case-insensitive) |
+| `required_line_prefix` | `prefix` | every non-empty line starts with it |
+| `exact_word_count` | `count` | exactly this many whitespace-separated tokens |
+| `exact_line_count` | `count` | exactly this many lines |
+| `max_chars` | `count` | at most this many characters |
+| `min_chars` | `count` | at least this many characters |
+| `no_empty_lines` | — | no line is empty |
+
+```json
+{"version": 1, "rules": [
+  {"kind": "exact_word_count", "count": 150},
+  {"kind": "required_terms", "terms": ["Conclusion"]},
+  {"kind": "forbidden_chars", "chars": ["\u2028"]}
+]}
+```
+
+Two things the tool refuses to do. A rule it does not know is an **error**, not a
+warning — a silently ignored constraint is exactly the failure this exists to prevent.
+And `exact_word_count` counts **whitespace-separated tokens**, and says so in its own
+output; a count that depended on which language's notion of a word you picked would not
+be checkable. Constraints that are not expressible as data — an acrostic, a rhyme scheme
+— are still the agent's job, and the tool says nothing about them.
+
+What the tool does **not** do is decide whether the content is right. It checks the
+surface; the meaning is still yours.
+
 ## The Five Moves
 
 ### Move 1 — FRAME: find the real question

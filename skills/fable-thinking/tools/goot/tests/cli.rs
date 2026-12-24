@@ -101,7 +101,10 @@ fn the_floor_check_runs_on_the_first_run() {
         ],
         &config_path,
     );
-    assert_eq!(code, 1, "the first run must still check, and report leftovers");
+    assert_eq!(
+        code, 1,
+        "the first run must still check, and report leftovers"
+    );
     assert!(config_path.exists(), "the config file must be created");
 }
 
@@ -169,7 +172,11 @@ fn the_config_file_is_created_owner_only() {
     assert_eq!(code, 0, "the first run is not an error");
 
     let mode = fs::metadata(&config_path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "the config file holds a key: it must be 0600, got {:o}", mode);
+    assert_eq!(
+        mode, 0o600,
+        "the config file holds a key: it must be 0600, got {:o}",
+        mode
+    );
 }
 
 #[test]
@@ -370,7 +377,8 @@ fn rank_rejects_a_file_that_is_not_a_scores_file() {
 }
 
 #[test]
-fn scoring_without_a_judge_is_reported_as_degraded() {    let dir = temp_dir("score-degraded");
+fn scoring_without_a_judge_is_reported_as_degraded() {
+    let dir = temp_dir("score-degraded");
     let candidate = dir.join("answer.md");
     fs::write(&candidate, "Use the cache; it is stale after an hour.").unwrap();
 
@@ -481,7 +489,10 @@ fn a_judge_file_that_misses_a_branch_is_an_error() {
         ],
         &ready_config("judge-missing-cfg"),
     );
-    assert_eq!(code, 2, "a missing score must be an error, not a silent drop");
+    assert_eq!(
+        code, 2,
+        "a missing score must be an error, not a silent drop"
+    );
 }
 
 #[test]
@@ -754,11 +765,17 @@ fn score_thoughts_with_empty_stdin_exits_2() {
 #[test]
 fn score_thoughts_task_type_flag_overrides_the_json_value() {
     // The same batch under research weights: A=0.695, B=0.53 (measured).
-    let (code, stdout, _) = run_bin(&["score-thoughts", "--task-type", "research"], CODEGEN_BATCH);
+    let (code, stdout, _) = run_bin(
+        &["score-thoughts", "--task-type", "research"],
+        CODEGEN_BATCH,
+    );
     assert_eq!(code, 0);
     assert!(stdout.contains("\"score\": 0.695"));
     assert!(stdout.contains("\"score\": 0.53"));
-    assert!(!stdout.contains("0.72"), "code-gen weights must not survive the override");
+    assert!(
+        !stdout.contains("0.72"),
+        "code-gen weights must not survive the override"
+    );
 }
 
 #[test]
@@ -780,7 +797,100 @@ fn score_thoughts_threshold_and_max_keep_flags_override_the_json_values() {
 #[test]
 fn score_thoughts_unknown_task_type_exits_2() {
     // A typo on the command line must not score with the wrong weights silently.
-    let (code, _, stderr) = run_bin(&["score-thoughts", "--task-type", "nonsense"], CODEGEN_BATCH);
+    let (code, _, stderr) = run_bin(
+        &["score-thoughts", "--task-type", "nonsense"],
+        CODEGEN_BATCH,
+    );
     assert_eq!(code, 2);
     assert!(stderr.contains("code-gen, research or debug"));
+}
+// --------------------------------------------------------------- validate ----
+
+/// Write a spec and a text, and run `goot validate` on them.
+fn run_validate(name: &str, spec: &str, text: &str) -> (i32, String, String) {
+    let dir = temp_dir(name);
+    let spec_path = dir.join("spec.json");
+    let text_path = dir.join("text.txt");
+    fs::write(&spec_path, spec).unwrap();
+    fs::write(&text_path, text).unwrap();
+    let spec_arg = spec_path.display().to_string();
+    let text_arg = text_path.display().to_string();
+    run_bin(
+        &[
+            "validate",
+            "--spec",
+            &spec_arg,
+            "--validate-input",
+            &text_arg,
+        ],
+        "",
+    )
+}
+
+#[test]
+fn validate_passes_a_text_that_satisfies_the_spec() {
+    let spec = r#"{"version":1,"rules":[{"kind":"exact_word_count","count":3},{"kind":"required_terms","terms":["Conclusion"]}]}"#;
+    let (code, stdout, _) = run_validate("validate-ok", spec, "one two Conclusion");
+    assert_eq!(code, 0);
+    assert!(stdout.contains("\"pass\":true"));
+    assert!(stdout.contains("\"rules_checked\":2"));
+}
+
+#[test]
+fn validate_fails_a_text_that_breaks_the_spec() {
+    let spec = r#"{"version":1,"rules":[{"kind":"exact_word_count","count":3}]}"#;
+    let (code, stdout, _) = run_validate("validate-bad", spec, "one two");
+    assert_eq!(code, 1);
+    assert!(stdout.contains("\"pass\":false"));
+    assert!(stdout.contains("exact_word_count"));
+}
+
+#[test]
+fn validate_reports_every_broken_rule_at_once() {
+    let spec = r#"{"version":1,"rules":[{"kind":"exact_word_count","count":3},{"kind":"required_terms","terms":["Conclusion"]},{"kind":"no_empty_lines"}]}"#;
+    let (code, stdout, _) = run_validate("validate-many", spec, "one two\n\nthree");
+    assert_eq!(code, 1);
+    // word count passes here (3 tokens), the other two break.
+    assert!(stdout.contains("required_terms"));
+    assert!(stdout.contains("no_empty_lines"));
+}
+
+#[test]
+fn validate_exits_2_on_a_spec_it_does_not_understand() {
+    // A rule the validator does not know must not be silently ignored.
+    let spec = r#"{"version":1,"rules":[{"kind":"vibes"}]}"#;
+    let (code, _, stderr) = run_validate("validate-unknown", spec, "text");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("vibes"));
+}
+
+#[test]
+fn validate_exits_2_when_the_spec_is_missing() {
+    let (code, _, stderr) = run_bin(&["validate"], "");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("--spec"));
+}
+
+#[test]
+fn validate_exits_2_when_the_input_is_missing() {
+    let dir = temp_dir("validate-noinput");
+    let spec_path = dir.join("spec.json");
+    fs::write(
+        &spec_path,
+        r#"{"version":1,"rules":[{"kind":"no_empty_lines"}]}"#,
+    )
+    .unwrap();
+    let spec_arg = spec_path.display().to_string();
+    let (code, _, stderr) = run_bin(&["validate", "--spec", &spec_arg], "");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("--validate-input"));
+}
+
+#[test]
+fn validate_counts_the_text_it_reports() {
+    // The counts in the report are the ones the rules were checked against.
+    let spec = r#"{"version":1,"rules":[{"kind":"no_empty_lines"}]}"#;
+    let (_, stdout, _) = run_validate("validate-counts", spec, "alpha beta\ngamma");
+    assert!(stdout.contains("\"word_count\":3"));
+    assert!(stdout.contains("\"line_count\":2"));
 }
