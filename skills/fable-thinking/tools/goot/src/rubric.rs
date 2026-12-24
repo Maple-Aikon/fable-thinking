@@ -178,6 +178,21 @@ impl ScoreSource {
             ScoreSource::Heuristic => "HEURISTIC",
         }
     }
+
+    /// What the number attached to this score actually means.
+    ///
+    /// The judge reads the branch and scores it; the heuristic only counts
+    /// markers and lengths. A number from the heuristic is a **formal
+    /// signal** -- a shape the text has -- not a verdict on whether the
+    /// reasoning is any good. The distinction matters because the two are
+    /// easy to read as the same thing: the heuristic can be earned by
+    /// pasting the right words into an empty paragraph.
+    pub fn meaning(&self) -> &'static str {
+        match self {
+            ScoreSource::LlmJudge => "judge_assessment",
+            ScoreSource::Heuristic => "formal_signal_not_a_verdict",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

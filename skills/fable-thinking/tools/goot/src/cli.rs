@@ -2092,6 +2092,10 @@ fn scores_json(scores: &[Score]) -> Json {
                     ("branch_id", Json::string(&score.branch_id)),
                     ("total", Json::num(score.total)),
                     ("source", Json::string(score.source.label())),
+                    // What the number means, so a reader who only sees the
+                    // JSON cannot mistake a marker count for a verdict on
+                    // the reasoning. The key 'total' is unchanged.
+                    ("meaning", Json::string(score.source.meaning())),
                     ("dims", dims),
                     ("weakest_link", Json::string(&score.weakest_link)),
                     ("killer", Json::string(&score.killer)),
@@ -2124,6 +2128,16 @@ fn print_score_table(scores: &[Score], branches: &[Branch], degraded: bool) {
     }
     if degraded {
         println!("\n(scored without a judge — these are HEURISTIC scores, not judgements)");
+    }
+    // The heuristic counts markers and lengths. It cannot tell a sound
+    // argument from the same words arranged around an empty one, so the
+    // number is a formal signal and the table says so every time.
+    let all_heuristic = scores.iter().all(|s| s.source == ScoreSource::Heuristic);
+    if all_heuristic && !scores.is_empty() {
+        println!(
+            "\nHEURISTIC total = a formal signal, not a verdict on the reasoning.\n\
+             It counts markers and length; a weak argument can score high by using the right words."
+        );
     }
     let _ = branches;
 }

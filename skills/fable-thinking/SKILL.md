@@ -542,7 +542,11 @@ contract: `references/graph-operations.md`.
 
 Report what the tool reported: a `HEURISTIC` score is not a judgement, a
 degraded run is weaker evidence, and the score table's weakest link belongs in
-your delivery. Exit code `3` means the run finished but no judge was
+your delivery. The heuristic counts markers and length — it cannot tell a sound
+argument from the same words around an empty one — so a heuristic total is a
+**formal signal**, useful for ranking branches in one run, never a measure of
+how good an answer is. The JSON says which one you have: `meaning` is
+`formal_signal_not_a_verdict` or `judge_assessment`. Exit code `3` means the run finished but no judge was
 consulted — degraded evidence, not a clean success; `--allow-degraded` accepts
 it on purpose. If the config file has no `api_key`, or a model call fails, the
 model-backed commands fall back to that offline path on their own;

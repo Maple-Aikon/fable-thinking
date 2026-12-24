@@ -894,3 +894,42 @@ fn validate_counts_the_text_it_reports() {
     assert!(stdout.contains("\"word_count\":3"));
     assert!(stdout.contains("\"line_count\":2"));
 }
+
+// ---------------------------------------------------------------- scores ----
+
+#[test]
+fn a_heuristic_score_says_what_its_number_means() {
+    // The heuristic counts markers and lengths. The number it produces must
+    // not read as a verdict on the reasoning.
+    let dir = temp_dir("score-meaning");
+    let candidate = dir.join("candidate.txt");
+    fs::write(
+        &candidate,
+        "because the link breaks the observed result changes; therefore the risk is real, and the cheapest fix is a cache",
+    )
+    .unwrap();
+
+    let (code, stdout, _) = run_bin(
+        &[
+            "score",
+            "--candidate",
+            &candidate.display().to_string(),
+            "--goal",
+            "g",
+            "--json",
+            // No judge is reachable here, so the run is degraded; the point
+            // of the test is the label, not the score.
+            "--allow-degraded",
+        ],
+        "",
+    );
+    assert_eq!(code, 0);
+    assert!(stdout.contains("\"meaning\""));
+    // A score with no judge behind it must say so in the output itself.
+    assert!(
+        stdout.contains("formal_signal_not_a_verdict")
+            || stdout.contains("judge_assessment"),
+        "every score must carry what its number means: {}",
+        stdout
+    );
+}

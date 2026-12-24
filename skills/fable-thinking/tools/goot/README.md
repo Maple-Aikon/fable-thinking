@@ -132,6 +132,27 @@ Scores produced that way are labelled `HEURISTIC`, never `LLM_JUDGE`, and the
 run exits `3` (degraded) unless `--allow-degraded` is passed. `--no-llm`
 forces the offline path even when a key is configured.
 
+### What a heuristic number means
+
+The heuristic scores a branch by counting markers and measuring length. It
+does not read the reasoning, so the number it produces is a **formal signal**
+— a shape the text has — and not a verdict on whether the reasoning is sound.
+The distinction is easy to lose, because the number looks like a score and
+can be earned: a paragraph of the right words around no argument at all
+scores higher than a careful short answer that does not use the vocabulary.
+
+Every score therefore carries what its number means, in the JSON (`meaning`)
+and in the table:
+
+| source | `meaning` | what it is |
+|---|---|---|
+| `HEURISTIC` | `formal_signal_not_a_verdict` | markers counted, length measured — a shape, not a judgement |
+| `LLM_JUDGE` | `judge_assessment` | a judge read the branch and scored it |
+
+Use a heuristic score to **rank** branches against each other in one run, and
+to notice that a branch is missing a dimension. Never quote it as a measure
+of how good an answer is.
+
 ## The shape of a run, read back
 
 Every `graph` run reports the shape of the search it took, and that report
