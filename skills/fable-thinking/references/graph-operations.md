@@ -89,6 +89,14 @@ it silently.
    a violated constraint, a fact that does not hold. Style complaints are not
    kills. If nothing can be killed, that is a finding — say so, do not fake a
    contest.
+
+   The reason is not decoration; it is the kill. `goot` asks the red team
+   for `kills: [{"id": ..., "reason": ...}]` and **a branch named without a
+   reason survives** — the tool says so in the trace rather than quietly
+   dropping it, so a run cannot look like a red team that failed when what
+   happened was a red team that gave nothing behind its verdict. A branch
+   killed with a reason keeps that reason in the report (`kills` in the
+   JSON), because the rejects are the evidence that the space was searched.
 4. **PRUNE.** Keep the top K survivors (K = 2 is the default; 3 when the
    branches disagree on mechanism). Record what was killed and why: the
    rejects are the evidence that the space was searched.

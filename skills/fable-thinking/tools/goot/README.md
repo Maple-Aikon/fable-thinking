@@ -44,6 +44,13 @@ is usually wrong, or when two routes have to be reconciled. Its nodes are
 partial solutions; the red team's kill applies to a node *and everything
 below it*, because a child of a killed parent inherits the flaw.
 
+A kill needs a reason. The red team is asked for `kills: [{"id": ...,
+"reason": ...}]`, and a branch it names **without** a reason survives: the
+tool reports it in the trace as named-but-unreasoned rather than dropping it
+quietly, so a run cannot look like a red team that failed to kill when what
+happened was a red team that gave nothing behind its verdict. The reason
+travels with the kill in the report (`kills` in the JSON).
+
 Every `graph` run reports the shape the run actually took: the topology
 (`STAR` or `DAG`), the levels and their widths, the edge mix, what was
 killed, what it cost. There is no flag — the report is part of the run. The

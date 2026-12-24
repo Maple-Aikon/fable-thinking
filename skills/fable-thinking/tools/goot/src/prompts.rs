@@ -95,10 +95,13 @@ Style complaints are not kills. You reply with a single JSON object and nothing 
             "{}{}{}\n\
              For each branch, decide whether it survives. Kill only with a concrete, checkable reason.\n\n\
              Reply with ONLY this JSON object:\n\
-             {{\"killed_ids\":[],\"objection\":\"the strongest objection across the shortlist\",\
+             {{\"kills\":[],\"objection\":\"the strongest objection across the shortlist\",\
              \"weakest_link_of_merge\":\"the weakest link the merged answer will have\",\
              \"verdict\":\"SURVIVES\"}}\n\
-             - \"killed_ids\": array of branch ids that must be dropped (may be empty).\n\
+             - \"kills\": array of objects, one per branch you drop, each {{\"id\":\"the branch id\",\
+             \"reason\":\"the concrete failure that makes it unusable\"}}. Both fields are required:\n\
+             a kill with no reason is not a kill and the branch survives. Leave the array empty if\n\
+             every branch survives.\n\
              - \"verdict\": \"KILLED\" only if every branch must be dropped, otherwise \"SURVIVES\".",
             block("GOAL", goal),
             block("REQUEST", ask),
@@ -343,7 +346,9 @@ mod tests {
     fn attack_prompt_lists_shortlist_ids() {
         let p = attack_shortlist("g", "q", &[("b1".to_string(), "text".to_string())]);
         assert!(p.user.contains("b1"));
-        assert!(p.user.contains("killed_ids"));
+        // The prompt asks for a reason with every kill.
+        assert!(p.user.contains("kills"));
+        assert!(p.user.contains("reason"));
     }
 
     #[test]

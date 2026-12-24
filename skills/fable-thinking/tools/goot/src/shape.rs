@@ -609,7 +609,7 @@ pub fn op_label(op: Op) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{AttackReport, Branch, PipelineConfig};
+    use crate::engine::{AttackReport, Branch, Kill, PipelineConfig};
     use crate::graph::{Graph, Node};
 
     fn node(id: &str, parents: &[&str]) -> Node {
@@ -821,6 +821,10 @@ mod tests {
             scores: Vec::new(),
             attack: Some(AttackReport {
                 killed_ids: vec!["c2".to_string()],
+                kills: vec![Kill {
+                    branch_id: "c2".to_string(),
+                    reason: "the branch states a mechanism that does not hold".to_string(),
+                }],
                 objection: String::new(),
                 weakest_link: String::new(),
                 verdict: String::new(),

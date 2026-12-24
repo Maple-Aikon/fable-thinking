@@ -2028,7 +2028,7 @@ fn selftest_llm(calls: Arc<Mutex<Vec<(String, String)>>>) -> ClosureLlm {
                 .unwrap_or_default();
             Ok(Reply {
                 content: format!(
-                    "{{\"killed_ids\":[\"{}\"],\"objection\":\"the first branch shares a mechanism with another\",\"weakest_link\":\"no verification step\",\"verdict\":\"SURVIVES\"}}",
+                    "{{\"kills\":[{{\"id\":\"{}\",\"reason\":\"the first branch shares a mechanism with another\"}}],\"objection\":\"the first branch shares a mechanism with another\",\"weakest_link\":\"no verification step\",\"verdict\":\"SURVIVES\"}}",
                     first_id
                 ),
                 prompt_tokens: 8,
@@ -2198,6 +2198,23 @@ fn pipeline_json(pipeline: &Pipeline) -> Json {
     let attack = match &pipeline.attack {
         Some(attack) => Json::obj(vec![
             ("killed_ids", Json::arr(attack.killed_ids.iter().map(|id| Json::string(id)).collect())),
+            // The reason behind every kill, so the report says why a branch
+            // was dropped and not only that it was.
+            (
+                "kills",
+                Json::arr(
+                    attack
+                        .kills
+                        .iter()
+                        .map(|kill| {
+                            Json::obj(vec![
+                                ("id", Json::string(&kill.branch_id)),
+                                ("reason", Json::string(&kill.reason)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
             ("objection", Json::string(&attack.objection)),
             ("weakest_link_of_merge", Json::string(&attack.weakest_link)),
             ("verdict", Json::string(&attack.verdict)),

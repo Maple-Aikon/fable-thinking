@@ -29,9 +29,21 @@ pub struct Branch {
     pub completion_tokens: u64,
 }
 
+/// One branch the red team killed, and the reason it gave.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kill {
+    pub branch_id: String,
+    /// Why the branch must go. Never empty: a kill without a stated reason
+    /// is not a kill, it is a verdict with nothing behind it.
+    pub reason: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct AttackReport {
     pub killed_ids: Vec<String>,
+    /// The kills, each with its reason. `killed_ids` and this list always
+    /// agree: an id without a reason is not in either.
+    pub kills: Vec<Kill>,
     pub objection: String,
     pub weakest_link: String,
     pub verdict: String,
@@ -150,13 +162,39 @@ pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, St
                     if !report.parsed {
                         degraded = true;
                         trace.push("attack: judge output unusable, no branch killed".to_string());
-                    } else if !report.killed_ids.is_empty() {
-                        trace.push(format!(
-                            "attack: killed {}",
-                            report.killed_ids.join(", ")
-                        ));
                     } else {
-                        trace.push("attack: no branch killed".to_string());
+                        // A branch the red team named but gave no reason for
+                        // was not killed. Say so, or the run would look
+                        // like a failure to kill rather than a refusal to
+                        // kill without a reason.
+                        let unreasoned: Vec<&str> = report
+                            .kills
+                            .iter()
+                            .filter(|k| k.reason.is_empty())
+                            .map(|k| k.branch_id.as_str())
+                            .collect();
+                        if !unreasoned.is_empty() {
+                            trace.push(format!(
+                                "attack: {} named without a reason, so it survives: {}",
+                                if unreasoned.len() == 1 {
+                                    "1 branch was"
+                                } else {
+                                    "branches were"
+                                },
+                                unreasoned.join(", ")
+                            ));
+                        }
+                        if !report.killed_ids.is_empty() {
+                            let reasons: Vec<String> = report
+                                .kills
+                                .iter()
+                                .filter(|k| !k.reason.is_empty())
+                                .map(|k| format!("{} ({})", k.branch_id, k.reason))
+                                .collect();
+                            trace.push(format!("attack: killed {}", reasons.join(", ")));
+                        } else if unreasoned.is_empty() {
+                            trace.push("attack: no branch killed".to_string());
+                        }
                     }
                     Some(report)
                 }
@@ -678,21 +716,77 @@ pub fn attack_shortlist(
 
     let mut report = AttackReport {
         killed_ids: Vec::new(),
+        kills: Vec::new(),
         objection: String::new(),
         weakest_link: String::new(),
         verdict: "SURVIVES".to_string(),
         parsed: false,
     };
 
+    let known = |id: &str| shortlist.iter().any(|(known, _)| known == id);
+
     if let Some(parsed) = parsed {
         report.parsed = true;
-        if let Some(ids) = parsed.path("killed_ids").and_then(|v| v.as_arr()) {
-            report.killed_ids = ids
-                .iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .filter(|id| shortlist.iter().any(|(known, _)| known == id))
-                .collect();
+
+        // The preferred shape: "kills": [{"id": ..., "reason": ...}].
+        // A kill without a reason is not a kill -- the red team may only
+        // kill a branch if it can name a concrete failure -- so an entry
+        // with no reason (or an empty one) is dropped and the branch
+        // survives.
+        if let Some(kills) = parsed.path("kills").and_then(|v| v.as_arr()) {
+            for entry in kills {
+                let id = match entry.get("id").and_then(|v| v.as_str()) {
+                    Some(id) => id,
+                    None => continue,
+                };
+                let reason = entry
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !known(id) {
+                    continue;
+                }
+                // A kill with no reason is kept in the list, with an empty
+                // reason, so the run can say the red team named the branch
+                // and gave nothing behind it. It does not kill.
+                report.kills.push(Kill {
+                    branch_id: id.to_string(),
+                    reason,
+                });
+            }
         }
+
+        // The older shape: a bare list of ids, with no reasons. Kept for
+        // compatibility, but a bare id carries no reason, so it cannot
+        // kill: the branch survives and the run says so.
+        if let Some(ids) = parsed.path("killed_ids").and_then(|v| v.as_arr()) {
+            for value in ids {
+                let id = match value.as_str() {
+                    Some(id) => id,
+                    None => continue,
+                };
+                if !known(id) {
+                    continue;
+                }
+                if report.kills.iter().any(|k| k.branch_id == id) {
+                    continue;
+                }
+                report.kills.push(Kill {
+                    branch_id: id.to_string(),
+                    reason: String::new(),
+                });
+            }
+        }
+
+        // Only the kills that carry a reason actually kill.
+        report.killed_ids = report
+            .kills
+            .iter()
+            .filter(|k| !k.reason.is_empty())
+            .map(|k| k.branch_id.clone())
+            .collect();
         report.objection = parsed
             .path("objection")
             .and_then(|v| v.as_str())
@@ -786,6 +880,86 @@ mod tests {
             keep: 1,
             ..PipelineConfig::default()
         }
+    }
+
+    /// An LLM that always replies with the same JSON.
+    fn llm_replying(json: &str) -> crate::llm::ClosureLlm {
+        let json = json.to_string();
+        crate::llm::ClosureLlm::new("test", move |_, _, _| {
+            Ok(crate::llm::Reply {
+                content: json.clone(),
+                prompt_tokens: 10,
+                completion_tokens: 10,
+            })
+        })
+    }
+
+    fn shortlist() -> Vec<(String, String)> {
+        vec![
+            ("b1".to_string(), "first branch".to_string()),
+            ("b2".to_string(), "second branch".to_string()),
+        ]
+    }
+
+    #[test]
+    fn a_kill_with_a_reason_kills_the_branch() {
+        let llm = llm_replying(
+            r#"{"kills":[{"id":"b1","reason":"the mechanism names a file that does not exist"}],"objection":"x","weakest_link_of_merge":"y","verdict":"SURVIVES"}"#,
+        );
+        let report = attack_shortlist(&llm, &config(), &shortlist()).expect("the attack should run");
+        assert!(report.parsed);
+        assert_eq!(report.killed_ids, vec!["b1".to_string()]);
+        assert_eq!(report.kills[0].reason, "the mechanism names a file that does not exist");
+    }
+
+    #[test]
+    fn a_kill_without_a_reason_does_not_kill_the_branch() {
+        // The red team may only kill a branch if it can name a concrete
+        // failure. A kill with no reason behind it is not a kill.
+        let llm = llm_replying(r#"{"kills":[{"id":"b1"}],"verdict":"SURVIVES"}"#);
+        let report = attack_shortlist(&llm, &config(), &shortlist()).expect("the attack should run");
+        assert!(report.parsed);
+        assert!(report.killed_ids.is_empty(), "a reasonless kill must not kill");
+        assert_eq!(report.kills.len(), 1);
+        assert!(report.kills[0].reason.is_empty());
+    }
+
+    #[test]
+    fn a_kill_with_an_empty_reason_does_not_kill_the_branch() {
+        let llm = llm_replying(r#"{"kills":[{"id":"b1","reason":"   "}],"verdict":"SURVIVES"}"#);
+        let report = attack_shortlist(&llm, &config(), &shortlist()).expect("the attack should run");
+        assert!(report.killed_ids.is_empty());
+    }
+
+    #[test]
+    fn the_old_bare_id_shape_does_not_kill_either() {
+        // The old prompt asked for a list of ids with no reasons. That shape
+        // is still parsed, so an old judge file does not break -- but a bare
+        // id carries no reason, so it cannot kill.
+        let llm = llm_replying(r#"{"killed_ids":["b1"],"verdict":"SURVIVES"}"#);
+        let report = attack_shortlist(&llm, &config(), &shortlist()).expect("the attack should run");
+        assert!(report.parsed);
+        assert!(report.killed_ids.is_empty());
+    }
+
+    #[test]
+    fn a_kill_of_an_unknown_branch_is_ignored() {
+        let llm = llm_replying(
+            r#"{"kills":[{"id":"b99","reason":"it is not a branch"}],"verdict":"SURVIVES"}"#,
+        );
+        let report = attack_shortlist(&llm, &config(), &shortlist()).expect("the attack should run");
+        assert!(report.killed_ids.is_empty());
+        assert!(report.kills.is_empty());
+    }
+
+    #[test]
+    fn the_kills_and_the_killed_ids_always_agree() {
+        let llm = llm_replying(
+            r#"{"kills":[{"id":"b1","reason":"a concrete failure"},{"id":"b2"}],"verdict":"SURVIVES"}"#,
+        );
+        let report = attack_shortlist(&llm, &config(), &shortlist()).expect("the attack should run");
+        assert_eq!(report.killed_ids, vec!["b1".to_string()]);
+        assert_eq!(report.kills.len(), 2);
     }
 
     #[test]
