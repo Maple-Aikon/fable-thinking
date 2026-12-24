@@ -27,6 +27,42 @@ jobs:
       - name: Self-test the built binary
         run: skills/fable-thinking/bin/goot selftest
 
+  evals:
+    name: evals — the measured claims
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the binary the evals run against
+        working-directory: skills/fable-thinking/tools/goot
+        run: cargo build --release
+
+      # The Floor check and the routing rule are deterministic, so these
+      # need no model and no network. A failure here means a claim in the
+      # documentation stopped matching the code.
+      - name: The routing rule matches its labelled cases
+        run: python3 evals/routing/run_routing_eval.py
+
+      - name: The Floor check still meets its labelled floor
+        run: |
+          python3 evals/floor/run_floor_eval.py \
+            --goot skills/fable-thinking/tools/goot/target/release/goot \
+            --json /tmp/floor.json
+
+      # The holdout is the honest number and it is worse than the fitted
+      # set. It is checked against a floor rather than a target: the point
+      # is to notice a drop, not to demand a number nobody has earned.
+      - name: The holdout set still meets its floor
+        run: |
+          python3 evals/floor/run_floor_eval.py \
+            --goot skills/fable-thinking/tools/goot/target/release/goot \
+            --cases evals/floor/cases-holdout.jsonl \
+            --json /tmp/floor-holdout.json
+          python3 evals/check_floor.py /tmp/floor-holdout.json --min-recall 0.70
+
   versions:
     name: versions and metadata
     runs-on: ubuntu-latest
