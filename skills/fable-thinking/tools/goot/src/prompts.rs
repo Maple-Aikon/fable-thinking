@@ -4,6 +4,7 @@
 //! red team must return JSON, the branch generator must avoid the angles the
 //! sibling branches already took.
 
+use crate::engine::AttackCandidate;
 use crate::rubric::Persona;
 
 pub struct Prompt {
@@ -79,21 +80,36 @@ a single JSON object and nothing else — no prose, no markdown fence, no code b
 }
 
 /// Prompt for the red team that tries to kill the shortlist.
-pub fn attack_shortlist(goal: &str, ask: &str, shortlist: &[(String, String)]) -> Prompt {
+pub fn attack_shortlist(
+    goal: &str,
+    ask: &str,
+    shortlist: &[AttackCandidate],
+) -> Prompt {
     let mut list = String::new();
-    for (id, text) in shortlist {
-        list.push_str(&format!("--- {} ---\n{}\n\n", id, text));
+    for candidate in shortlist {
+        list.push_str(&format!("--- {} ---\n{}\n\n", candidate.id, candidate.text));
+        let objection = candidate.judge_objection.trim();
+        if !objection.is_empty() {
+            list.push_str(&format!(
+                "THE SCORING JUDGE'S OBJECTION TO {} (a hypothesis, not a verdict): {}\n\n",
+                candidate.id, objection
+            ));
+        }
     }
 
     Prompt {
         system: "You are the red team inside a Graph-of-Operations run. Your job is to KILL the \
 shortlisted branches before they are merged. You may only kill a branch if you can name a concrete \
 failure: a wrong mechanism, a missing object, a violated constraint, a fact that does not hold. \
-Style complaints are not kills. You reply with a single JSON object and nothing else."
+Style complaints are not kills. A branch the scoring judge objected to is not automatically dead: \
+the judge is a hypothesis, you check it yourself and you may disagree. You reply with a single \
+JSON object and nothing else."
             .to_string(),
         user: format!(
             "{}{}{}\n\
-             For each branch, decide whether it survives. Kill only with a concrete, checkable reason.\n\n\
+             For each branch, decide whether it survives. Kill only with a concrete, checkable reason.\n\
+             The scoring judge may have named an objection to a branch. That objection is a lead, not\n\
+             a verdict: confirm it with your own concrete failure, or let the branch live.\n\n\
              Reply with ONLY this JSON object:\n\
              {{\"kills\":[],\"objection\":\"the strongest objection across the shortlist\",\
              \"weakest_link_of_merge\":\"the weakest link the merged answer will have\",\
@@ -344,7 +360,7 @@ mod tests {
 
     #[test]
     fn attack_prompt_lists_shortlist_ids() {
-        let p = attack_shortlist("g", "q", &[("b1".to_string(), "text".to_string())]);
+        let p = attack_shortlist("g", "q", &[AttackCandidate::new("b1", "text")]);
         assert!(p.user.contains("b1"));
         // The prompt asks for a reason with every kill.
         assert!(p.user.contains("kills"));

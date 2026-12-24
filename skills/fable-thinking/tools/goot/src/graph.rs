@@ -16,7 +16,7 @@
 //! team kills what it can, the survivors are expanded. The search stops at
 //! the depth limit or when the call budget runs out — never later.
 
-use crate::engine::{self, AttackReport, Branch, PipelineConfig};
+use crate::engine::{self, AttackCandidate, AttackReport, Branch, PipelineConfig};
 use crate::floor::{self, FloorReport};
 use crate::json::Json;
 use crate::llm::{CallBudget, Llm};
@@ -479,10 +479,29 @@ pub fn search(llm: &dyn Llm, config: GraphConfig) -> Result<GraphRun, String> {
 
         // The red team kills what it can kill, before the survivors are spent.
         if !level_ids.is_empty() {
-            let shortlist_ids = top_nodes(&graph, &level_ids, config.keep.max(1));
-            let shortlist: Vec<(String, String)> = shortlist_ids
+            // Wider than `keep`, for the same reason as the single-level
+            // run: every branch that can reach the merge must have been
+            // through the red team, so a kill promotes an examined branch
+            // instead of an unexamined one.
+            let shortlist_ids = top_nodes(&graph, &level_ids, config.keep.max(1) + 2);
+            let shortlist: Vec<AttackCandidate> = shortlist_ids
                 .iter()
-                .filter_map(|id| graph.node(id).map(|n| (id.clone(), n.text.clone())))
+                .filter_map(|id| {
+                    graph.node(id).map(|n| {
+                        // The scoring judge already wrote an objection for
+                        // this node. It travels as a lead, not a kill.
+                        let objection = n
+                            .score
+                            .as_ref()
+                            .map(|score| score.killer.clone())
+                            .unwrap_or_default();
+                        AttackCandidate::with_objection(
+                            n.id.clone(),
+                            n.text.clone(),
+                            objection,
+                        )
+                    })
+                })
                 .collect();
             if !shortlist.is_empty() {
                 match engine::attack_shortlist(llm, &pconfig, &shortlist) {

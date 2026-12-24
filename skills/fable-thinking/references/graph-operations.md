@@ -90,6 +90,21 @@ it silently.
    kills. If nothing can be killed, that is a finding — say so, do not fake a
    contest.
 
+   **The shortlist is wider than the merge.** `goot` puts `K + 2` branches in
+   front of the red team, not the `K` branches the merge will keep. With a
+   shortlist of exactly `K`, the red team only sees the branches that were
+   going to be merged anyway, so a kill just promotes a branch nobody
+   examined. With `K + 2`, every branch that can reach the merge has been
+   through the red team, and a kill promotes an examined branch instead of
+   an unexamined one.
+
+   **The judge's objection reaches the red team.** The scoring judge already
+   writes an objection for each branch. That objection travels into the red
+   team's prompt as a **hypothesis, not a verdict** — the red team still has
+   to name its own concrete reason before a branch dies. The objection is a
+   lead, not a kill trigger: a weaker red team can use it, and a stronger
+   one can disagree with it.
+
    The reason is not decoration; it is the kill. `goot` asks the red team
    for `kills: [{"id": ..., "reason": ...}]` and **a branch named without a
    reason survives** — the tool says so in the trace rather than quietly
@@ -100,6 +115,11 @@ it silently.
 4. **PRUNE.** Keep the top K survivors (K = 2 is the default; 3 when the
    branches disagree on mechanism). Record what was killed and why: the
    rejects are the evidence that the space was searched.
+
+   A kill **promotes** the next surviving branch: the merge keeps its size
+   and takes the branch nobody killed. If the red team killed every branch,
+   the run produced no answer and says so — a branch killed with a reason
+   does not come back because the merge needed something.
 5. **MERGE (fan-in).** Synthesize the survivors into one answer: outcome
    first, then the reasoning that survived, then the weakest link and what is
    still open. Resolve conflicts explicitly — say which branch wins and why.
@@ -208,6 +228,9 @@ attack report, floor report, trace, token usage); `--out DIR` writes
   not reasoned through — say that, do not report it as agreement).
   `kills` lists every branch it named, with the reason it gave or an empty
   one.
+- The red team sees `K + 2` branches, not `K`. That is deliberate: it is
+  what makes a kill change the answer. A run whose red team saw exactly the
+  `K` merged branches could kill one and merge an unexamined one instead.
 - The floor report's `missing` list names request details the final answer
   ignored. Each one is either a trap or a constraint you dropped.
 

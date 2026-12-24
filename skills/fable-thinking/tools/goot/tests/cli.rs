@@ -1378,3 +1378,159 @@ fn a_heuristic_score_says_what_its_number_means() {
         stdout
     );
 }
+
+// ---------------------------------------------------------------------------
+// The red team: the judge's objection has to reach the red team's prompt,
+// and a kill has to change what the merge keeps.
+// ---------------------------------------------------------------------------
+
+use goot::engine::{self, PipelineConfig};
+use goot::llm::{ClosureLlm, Reply};
+use std::sync::{Arc, Mutex};
+
+/// A model that answers every stage of the pipeline, and records every
+/// prompt it was given so the test can look at them.
+fn scripted_llm(
+    script: Arc<Mutex<Vec<(String, String)>>>,
+    kill_id: Option<&'static str>,
+) -> ClosureLlm {
+    let script = Arc::clone(&script);
+    let kill_id = kill_id.map(|id| id.to_string());
+    ClosureLlm::new("test", move |system, user, _temp| {
+        if let Ok(mut log) = script.lock() {
+            log.push((system.to_string(), user.to_string()));
+        }
+        if system.contains("red team") {
+            let kills = match &kill_id {
+                Some(id) => format!(
+                    "{{\"kills\":[{{\"id\":\"{}\",\"reason\":\"the mechanism names a file that does not exist\"}}],\"objection\":\"the mechanism names a file that does not exist\",\"weakest_link_of_merge\":\"no rollback plan\",\"verdict\":\"SURVIVES\"}}",
+                    id
+                ),
+                None => "{\"kills\":[],\"objection\":\"nothing concrete\",\"weakest_link_of_merge\":\"no rollback plan\",\"verdict\":\"SURVIVES\"}".to_string(),
+            };
+            return Ok(Reply {
+                content: kills,
+                prompt_tokens: 8,
+                completion_tokens: 4,
+            });
+        }
+        if system.contains("strict evaluator") {
+            return Ok(Reply {
+                content: "{\"goal_fidelity\":5,\"mechanism\":5,\"evidence\":3,\"risk\":2,\"cost\":3,\"novelty\":4,\"weakest_link\":\"no rollback plan\",\"killer\":\"the mechanism names a file that does not exist\"}".to_string(),
+                prompt_tokens: 10,
+                completion_tokens: 5,
+            });
+        }
+        if system.contains("synthesizer") {
+            return Ok(Reply {
+                content: "MERGED: the deploy restarts the connection pool.".to_string(),
+                prompt_tokens: 12,
+                completion_tokens: 9,
+            });
+        }
+        Ok(Reply {
+            content: format!("Branch: the deploy restarts the connection pool at angle {}.", user.len()),
+            prompt_tokens: 20,
+            completion_tokens: 30,
+        })
+    })
+}
+
+fn red_team_config() -> PipelineConfig {
+    PipelineConfig {
+        goal: "the API stops returning 500".to_string(),
+        ask: "Why does the API return 500 after the deploy?".to_string(),
+        branches: 4,
+        keep: 2,
+        use_llm: true,
+        ..PipelineConfig::default()
+    }
+}
+
+#[test]
+fn the_judges_objection_is_put_in_front_of_the_red_team() {
+    // The judge writes an objection per branch. If it never reaches the red
+    // team's prompt, that reasoning is thrown away.
+    let script = Arc::new(Mutex::new(Vec::new()));
+    let llm = scripted_llm(Arc::clone(&script), None);
+    let pipeline = engine::run(Some(&llm), red_team_config()).expect("the run should finish");
+
+    let red_team_prompt = script
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(system, _)| system.contains("red team"))
+        .map(|(_, user)| user.clone())
+        .expect("the red team must have been called");
+    assert!(
+        red_team_prompt.contains("the mechanism names a file that does not exist"),
+        "the judge's objection must reach the red team's prompt: {}",
+        red_team_prompt
+    );
+    assert!(
+        red_team_prompt.contains("hypothesis, not a verdict"),
+        "the objection must be marked as a hypothesis: {}",
+        red_team_prompt
+    );
+    assert!(pipeline.attack.is_some(), "the red team must have reported");
+}
+
+#[test]
+fn a_kill_takes_the_branch_out_of_the_merge_and_puts_another_in() {
+    let script = Arc::new(Mutex::new(Vec::new()));
+    let llm = scripted_llm(Arc::clone(&script), Some("b1"));
+    let pipeline = engine::run(Some(&llm), red_team_config()).expect("the run should finish");
+
+    let attack = pipeline.attack.as_ref().expect("the red team reported");
+    assert_eq!(attack.killed_ids, vec!["b1".to_string()]);
+    assert!(
+        !pipeline.kept_ids.contains(&"b1".to_string()),
+        "a killed branch must not reach the merge: {:?}",
+        pipeline.kept_ids
+    );
+    assert_eq!(
+        pipeline.kept_ids.len(),
+        2,
+        "the merge keeps its size: {:?}",
+        pipeline.kept_ids
+    );
+}
+
+#[test]
+fn the_red_team_sees_more_branches_than_the_merge_keeps() {
+    // With a shortlist of exactly `keep`, the red team only sees the
+    // branches that were going to be merged anyway. It has to see the
+    // runners-up too, or a kill promotes a branch nobody examined.
+    let script = Arc::new(Mutex::new(Vec::new()));
+    let llm = scripted_llm(Arc::clone(&script), None);
+    let _pipeline = engine::run(Some(&llm), red_team_config()).expect("the run should finish");
+
+    let red_team_prompt = script
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(system, _)| system.contains("red team"))
+        .map(|(_, user)| user.clone())
+        .expect("the red team must have been called");
+    let ids: Vec<&str> = red_team_prompt
+        .split("--- ")
+        .skip(1)
+        .filter_map(|chunk| chunk.split_whitespace().next())
+        .collect();
+    assert!(
+        ids.len() > 2,
+        "the red team must see more than the 2 branches the merge keeps, saw {:?}",
+        ids
+    );
+}
+
+#[test]
+fn a_red_team_that_kills_nothing_leaves_the_merge_untouched() {
+    let script = Arc::new(Mutex::new(Vec::new()));
+    let llm = scripted_llm(Arc::clone(&script), None);
+    let pipeline = engine::run(Some(&llm), red_team_config()).expect("the run should finish");
+
+    let attack = pipeline.attack.as_ref().expect("the red team reported");
+    assert!(attack.killed_ids.is_empty());
+    assert_eq!(pipeline.kept_ids.len(), 2);
+}

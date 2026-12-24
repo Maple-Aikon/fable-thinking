@@ -29,6 +29,44 @@ pub struct Branch {
     pub completion_tokens: u64,
 }
 
+/// One branch the red team is asked about.
+///
+/// `judge_objection` is the objection the scoring judge already wrote for
+/// this branch. It travels into the red team's prompt as a hypothesis to
+/// check, never as a verdict: the red team still has to name its own
+/// concrete reason before a branch dies. Without it the judge reasons in
+/// one stage and throws them away, and the red team has to find the same
+/// objection again from the raw text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttackCandidate {
+    pub id: String,
+    pub text: String,
+    /// The judge's objection, empty when the judge named none.
+    pub judge_objection: String,
+}
+
+impl AttackCandidate {
+    pub fn new(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+            judge_objection: String::new(),
+        }
+    }
+
+    pub fn with_objection(
+        id: impl Into<String>,
+        text: impl Into<String>,
+        judge_objection: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+            judge_objection: judge_objection.into(),
+        }
+    }
+}
+
 /// One branch the red team killed, and the reason it gave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kill {
@@ -140,14 +178,31 @@ pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, St
         scores = judged;
 
         // Attack the shortlist before merging.
-        let shortlist_ids = top_ids(&scores, config.keep.max(2));
-        let shortlist: Vec<(String, String)> = shortlist_ids
+        //
+        // The shortlist is wider than `keep` on purpose: every branch that
+        // can reach the merge must have been through the red team. With a
+        // shortlist of exactly `keep`, the red team sees only the branches
+        // that were going to be merged anyway, so killing one of them just
+        // promotes a branch nobody has examined. With `keep + 2` the
+        // red team also sees the runners-up, and a kill among the top
+        // `keep` promotes an examined branch instead of an unexamined one.
+        let shortlist_ids = top_ids(&scores, config.keep.max(2) + 2);
+        let shortlist: Vec<AttackCandidate> = shortlist_ids
             .iter()
             .filter_map(|id| {
                 branches
                     .iter()
                     .find(|b| &b.id == id)
-                    .map(|b| (b.id.clone(), b.text.clone()))
+                    .map(|b| {
+                        // The judge already wrote an objection for this
+                        // branch. It is a lead for the red team, not a kill.
+                        let objection = scores
+                            .iter()
+                            .find(|score| &score.branch_id == id)
+                            .map(|score| score.killer.clone())
+                            .unwrap_or_default();
+                        AttackCandidate::with_objection(b.id.clone(), b.text.clone(), objection)
+                    })
             })
             .collect();
         let attack = if shortlist.is_empty() {
@@ -708,7 +763,7 @@ pub fn normalize_dim(value: f64) -> f64 {
 pub fn attack_shortlist(
     llm: &dyn Llm,
     config: &PipelineConfig,
-    shortlist: &[(String, String)],
+    shortlist: &[AttackCandidate],
 ) -> Result<AttackReport, String> {
     let prompt = prompts::attack_shortlist(&config.goal, &config.ask, shortlist);
     let reply = llm.chat(&prompt.system, &prompt.user, config.temperature_judge)?;
@@ -723,7 +778,7 @@ pub fn attack_shortlist(
         parsed: false,
     };
 
-    let known = |id: &str| shortlist.iter().any(|(known, _)| known == id);
+    let known = |id: &str| shortlist.iter().any(|candidate| candidate.id == id);
 
     if let Some(parsed) = parsed {
         report.parsed = true;
@@ -808,6 +863,16 @@ pub fn attack_shortlist(
 }
 
 /// Keep the best `keep` branches that were not killed.
+///
+/// The scores arrive sorted by total, descending. A killed branch is
+/// skipped, and the next surviving branch takes its place: killing the
+/// top branch promotes the runner-up, it does not shrink the merge.
+///
+/// If every branch was killed there is nothing left to promote, and this
+/// returns an empty list. The caller must treat that as "this run
+/// produced no answer" rather than silently resurrecting a branch the red
+/// team killed: a branch the red team killed with a reason does not come
+/// back because the merge needed something.
 pub fn prune(scores: &[Score], killed: &[String], keep: usize) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for score in scores {
@@ -818,15 +883,6 @@ pub fn prune(scores: &[Score], killed: &[String], keep: usize) -> Vec<String> {
             break;
         }
         kept.push(score.branch_id.clone());
-    }
-    // If everything was killed, fall back to the best surviving-by-score branch.
-    if kept.is_empty() {
-        for score in scores {
-            if !killed.iter().any(|id| id == &score.branch_id) {
-                kept.push(score.branch_id.clone());
-                break;
-            }
-        }
     }
     kept
 }
@@ -894,11 +950,33 @@ mod tests {
         })
     }
 
-    fn shortlist() -> Vec<(String, String)> {
+    fn shortlist() -> Vec<AttackCandidate> {
         vec![
-            ("b1".to_string(), "first branch".to_string()),
-            ("b2".to_string(), "second branch".to_string()),
+            AttackCandidate::new("b1", "first branch"),
+            AttackCandidate::new("b2", "second branch"),
         ]
+    }
+
+    /// Four branches with scores, sorted by total descending, the way
+    /// `prune` and `top_ids` expect them.
+    fn scored() -> Vec<Score> {
+        vec![
+            score("b1", 99.0),
+            score("b4", 94.0),
+            score("b2", 85.0),
+            score("b3", 74.0),
+        ]
+    }
+
+    fn score(branch_id: &str, total: f64) -> Score {
+        Score {
+            branch_id: branch_id.to_string(),
+            dims: BTreeMap::new(),
+            total,
+            weakest_link: String::new(),
+            killer: String::new(),
+            source: ScoreSource::LlmJudge,
+        }
     }
 
     #[test]
@@ -984,6 +1062,95 @@ mod tests {
         ];
         let kept = prune(&scores, &["b1".to_string()], 1);
         assert_eq!(kept, vec!["b2".to_string()]);
+    }
+
+    #[test]
+    fn a_kill_promotes_the_next_branch_instead_of_shrinking_the_merge() {
+        // The whole point of the red team: killing the best branch hands its
+        // place to the next one. The merge does not lose a branch.
+        let kept = prune(&scored(), &["b1".to_string()], 2);
+        assert_eq!(kept, vec!["b4".to_string(), "b2".to_string()]);
+    }
+
+    #[test]
+    fn a_kill_of_a_branch_outside_the_merge_does_not_change_the_merge() {
+        let kept = prune(&scored(), &["b3".to_string()], 2);
+        assert_eq!(kept, vec!["b1".to_string(), "b4".to_string()]);
+    }
+
+    #[test]
+    fn killing_everything_returns_nothing_rather_than_resurrecting_a_branch() {
+        // The old fallback handed back the best-scoring branch even when the
+        // red team had killed it. A branch killed with a reason stays dead.
+        // Killing the top two still leaves the runners-up: the merge keeps
+        // its size and takes the branches nobody killed.
+        let kept = prune(&scored(), &["b1".to_string(), "b4".to_string()], 2);
+        assert_eq!(kept, vec!["b2".to_string(), "b3".to_string()]);
+        let kept = prune(
+            &scored(),
+            &[
+                "b1".to_string(),
+                "b4".to_string(),
+                "b2".to_string(),
+                "b3".to_string(),
+            ],
+            2,
+        );
+        assert!(kept.is_empty(), "no branch may come back from the dead");
+    }
+
+    #[test]
+    fn a_duplicate_kill_does_not_change_the_outcome() {
+        let kept = prune(&scored(), &["b1".to_string(), "b1".to_string()], 2);
+        assert_eq!(kept, vec!["b4".to_string(), "b2".to_string()]);
+    }
+
+    #[test]
+    fn the_judges_objection_reaches_the_red_team_prompt() {
+        // The judge already wrote an objection for a branch. If it never
+        // reaches the red team's prompt, that reasoning is thrown away and
+        // the red team has to find it again from the raw text.
+        let candidates = vec![AttackCandidate::with_objection(
+            "b1",
+            "the branch text",
+            "the mechanism names a file that does not exist",
+        )];
+        let prompt = crate::prompts::attack_shortlist("g", "a", &candidates);
+        assert!(
+            prompt.user.contains("the mechanism names a file that does not exist"),
+            "the objection must be in the prompt: {}",
+            prompt.user
+        );
+        assert!(prompt.user.contains("b1"));
+    }
+
+    #[test]
+    fn an_empty_objection_leaves_no_empty_block_in_the_prompt() {
+        let candidates = vec![AttackCandidate::new("b1", "the branch text")];
+        let prompt = crate::prompts::attack_shortlist("g", "a", &candidates);
+        assert!(
+            !prompt.user.contains("THE SCORING JUDGE'S OBJECTION"),
+            "an empty objection must not add a block: {}",
+            prompt.user
+        );
+    }
+
+    #[test]
+    fn the_prompt_says_the_objection_is_a_lead_not_a_verdict() {
+        // The objection must not become a kill trigger: the red team still
+        // has to name its own concrete reason.
+        let candidates = vec![AttackCandidate::with_objection("b1", "text", "an objection")];
+        let prompt = crate::prompts::attack_shortlist("g", "a", &candidates);
+        assert!(
+            prompt.user.contains("hypothesis, not a verdict"),
+            "the prompt must mark the objection as a hypothesis: {}",
+            prompt.user
+        );
+        assert!(
+            prompt.system.contains("not automatically dead"),
+            "the system prompt must not let the objection kill by itself: {}",
+            prompt.system
+        );
     }
 
     #[test]

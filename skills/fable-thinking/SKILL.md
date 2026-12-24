@@ -426,9 +426,13 @@ merge**, with each operation doing one job.
 - **ATTACK** the shortlist: kill a branch only for a concrete, checkable
   reason — wrong mechanism, missing object, violated constraint, fact that
   does not hold. Style complaints are not kills. If nothing can be killed, that
-  is a finding to report, not a gap to paper over.
+  is a finding to report, not a gap to paper over. The shortlist is `K + 2`
+  branches, not `K`, so every branch that can reach the merge has been
+  through the red team — and the judge's objection for each branch rides
+  along as a hypothesis, not a verdict.
 - **PRUNE** to the top K (2 by default). Record what died and why: the rejects
-  are the evidence the space was searched.
+  are the evidence the space was searched. A kill promotes the next surviving
+  branch: the merge keeps its size and takes the branch nobody killed.
 - **MERGE** the survivors: outcome first, then the reasoning that survived,
   then the weakest link and what is still open. A merge may select and connect;
   it may not invent, and it may not delete the caveats that made a branch
