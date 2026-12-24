@@ -269,11 +269,20 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
         return 2;
     }
 
-    // First run: create the config file next to the binary. The commands that
-    // need a model stop here and say so; the offline ones (floor, rank,
-    // rubric, selftest, shape) carry on — a Floor check that exits 0 without
-    // checking anything looks exactly like a pass.
-    let needs_model = matches!(command.as_str(), "solve" | "graph" | "score" | "merge");
+    // First run: create the config file next to the binary.
+    // The commands that can still do their work without a model: they score
+    // with the heuristic. The ones that cannot (a fan-out writes its branches,
+    // a graph writes every node) stop after the first run and say so.
+    //
+    // "score" and "merge" are in the first group on purpose: the README
+    // promises that an empty "api_key" sends them down the offline path, and
+    // a config file that was just created has an empty "api_key". Stopping
+    // here would make two states that behave the same look different.
+    let needs_model = matches!(command.as_str(), "solve" | "graph");
+    // "solve" has an offline path after all -- but only the one the caller
+    // asks for with --no-llm, and only when there are branches to score.
+    let solve_has_offline_path =
+        command == "solve" && options.no_llm && !options.candidates.is_empty();
     let config = match config::load(&config_path) {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -281,8 +290,10 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
                 eprintln!("goot: {}", err);
                 return 2;
             }
-            if needs_model {
-                println!("{}", config::init_notice(&config_path));
+            if needs_model && !solve_has_offline_path {
+                // The notice goes to stderr: stdout belongs to the command's
+                // own output, and --json callers parse it.
+                eprintln!("{}", config::init_notice(&config_path));
                 // --help and --version have no side effects; still print them.
                 if command == "help" {
                     print!("{}", usage());

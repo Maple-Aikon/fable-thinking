@@ -127,6 +127,12 @@ next to the binary. If `api_key` is empty — or if a model call fails — the
 tool **falls back to the offline path**: `score` and `merge` use the
 deterministic heuristic scorer.
 
+This holds on the very first run too, when there is no config file yet and
+one is created with an empty `api_key`: `score` and `merge` still run, and
+say on stderr that they are scoring offline. Only `solve` (a fan-out
+writes the branches) and `graph` (every node is written by the model) stop
+after that first run, because there is nothing for them to do offline.
+
 `solve` offline scores the branches the caller already has: pass them with
 `--candidate` (repeatable) and the tool scores them with the heuristic,
 prunes them to `--keep`, and returns the best survivor unmerged. A fan-out

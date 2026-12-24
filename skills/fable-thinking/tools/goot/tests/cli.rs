@@ -121,6 +121,86 @@ fn a_model_backed_command_still_stops_on_the_first_run() {
 }
 
 #[test]
+fn score_runs_offline_when_the_config_file_does_not_exist_yet() {
+    // A fresh checkout has no config file next to the binary. The README
+    // promises that score falls back to the offline path when the key is
+    // empty, and a config file that was just created has an empty key: the
+    // two states must not look different.
+    let dir = temp_dir("score-no-config");
+    let candidate = dir.join("candidate.txt");
+    fs::write(
+        &candidate,
+        "because the link breaks the observed result changes; therefore the risk is real",
+    )
+    .unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.display().to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+            "--json".to_string(),
+            "--allow-degraded".to_string(),
+        ],
+        &dir.join("goot-config.json"),
+    );
+    assert_eq!(code, 0, "the offline path must still produce a result");
+}
+
+#[test]
+fn score_runs_offline_when_the_config_file_has_an_empty_key() {
+    // The same promise, the other way round: the file exists, the key does
+    // not. No model call may be attempted.
+    let dir = temp_dir("score-empty-key");
+    let config_path = dir.join("goot-config.json");
+    fs::write(
+        &config_path,
+        "{\n  \"api_key\": \"\",\n  \"base_url\": \"http://127.0.0.1:1/v1\",\n  \"model\": \"m\"\n}\n",
+    )
+    .unwrap();
+    let candidate = dir.join("candidate.txt");
+    fs::write(&candidate, "because the link breaks the observed result changes").unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.display().to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+            "--json".to_string(),
+            "--allow-degraded".to_string(),
+        ],
+        &config_path,
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn a_malformed_config_file_is_still_an_error() {
+    // The fix must not turn "the config file is broken" into "carry on".
+    let dir = temp_dir("score-broken-config");
+    let config_path = dir.join("goot-config.json");
+    fs::write(&config_path, "{ this is not json").unwrap();
+    let candidate = dir.join("candidate.txt");
+    fs::write(&candidate, "because the link breaks the observed result changes").unwrap();
+
+    let code = run(
+        vec![
+            "score".to_string(),
+            "--candidate".to_string(),
+            candidate.display().to_string(),
+            "--goal".to_string(),
+            "g".to_string(),
+        ],
+        &config_path,
+    );
+    assert_eq!(code, 2, "a broken config file must stay an error");
+}
+
+#[test]
 fn selftest_command_succeeds() {
     assert_eq!(
         run(vec!["selftest".to_string()], &ready_config("selftest-cfg")),
