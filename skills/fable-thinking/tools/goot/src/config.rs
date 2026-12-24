@@ -140,7 +140,7 @@ pub fn init(path: &Path) -> Result<Config, String> {
 pub fn init_notice(path: &Path) -> String {
     format!(
         "goot: initialized {}\n\
-         goot: set \"api_key\" in that file to enable the model-backed commands (solve, score, merge).\n\
+         goot: set \"api_key\" in that file to enable the model-backed commands (solve, graph).\n\
          goot: \"base_url\" and \"model\" already have defaults — change them only if you need another endpoint.\n\
          goot: run your command again; rank, floor, rubric and selftest need no key at all.",
         path.display()

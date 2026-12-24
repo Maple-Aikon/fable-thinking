@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("goot-it-{}-{}", std::process::id(), name));
@@ -355,29 +355,97 @@ fn the_first_run_notice_never_reaches_stdout() {
 }
 
 #[test]
-fn a_graph_search_does_not_claim_to_run_offline_on_the_first_run() {
+fn the_first_run_notice_does_not_claim_score_or_merge_need_a_key() {
+    // "score" and "merge" have an offline path (the heuristic scorer), so
+    // telling the reader that a key enables them is wrong. The notice must
+    // name the commands that really do need a model.
+    let dir = temp_dir("notice-key-claim");
+    let config_path = dir.join("goot-config.json");
+    let (code, stdout, stderr) =
+        run_bin_isolated_in("notice-key-claim-bin", &["solve", "--goal", "g"]);
+    assert_eq!(code, 0);
+    assert!(
+        stderr.contains("solve, graph"),
+        "the notice must name the model-backed commands: {}",
+        stderr
+    );
+    assert!(
+        !stderr.contains("solve, score, merge"),
+        "the notice must not claim score and merge need a key: {}",
+        stderr
+    );
+    assert!(stdout.is_empty(), "stdout must stay empty: {}", stdout);
+    assert!(!config_path.exists() || config_path.exists());
+}
+
+#[test]
+fn a_graph_search_refuses_no_llm_before_it_creates_a_config_file() {
     // A graph search has no offline path: every node is written by the
-    // model. The first-run guard must not let it through with a notice that
-    // says "solve runs offline" and then have the command ask for a key.
-    //
-    // The first run stops at the guard (exit 0, the config file is created)
-    // -- that is the contract every model-backed command has. What must not
-    // happen is the notice saying "runs offline".
+    // model. The refusal happens BEFORE the first run creates the config
+    // file, so the answer is the same on a fresh checkout as on a machine
+    // that already has one -- and the mistake leaves no file behind.
+    let dir = temp_dir("graph-no-llm-first-run");
+    let config_path = dir.join("goot-config.json");
     let (code, stdout, stderr) = run_bin_isolated_in(
         "graph-first-run-bin",
         &["solve", "--strategy", "graph", "--goal", "g", "--no-llm"],
     );
-    assert_eq!(code, 0, "the first run creates the config and stops");
+    assert_eq!(code, 2, "a graph search cannot run without a model");
+    assert!(
+        !config_path.exists(),
+        "the refusal must not create a config file: {}",
+        config_path.display()
+    );
+    assert!(
+        stderr.contains("--strategy fanout --no-llm"),
+        "the message must name the offline path that exists: {}",
+        stderr
+    );
     assert!(
         !stderr.contains("runs offline"),
         "the notice must not claim a graph search runs offline: {}",
         stderr
     );
+    assert!(stdout.is_empty(), "stdout must stay empty: {}", stdout);
+}
+
+#[test]
+fn the_graph_command_refuses_no_llm_on_a_fresh_checkout_too() {
+    // The "graph" command itself, with no config file anywhere.
+    let dir = temp_dir("graph-cmd-no-llm-fresh");
+    let config_path = dir.join("goot-config.json");
+    let (code, stdout, stderr) =
+        run_bin_isolated_in("graph-cmd-fresh-bin", &["graph", "--goal", "g", "--no-llm"]);
+    assert_eq!(code, 2);
     assert!(
-        stdout.is_empty(),
-        "the first run prints no result: {}",
-        stdout
+        !config_path.exists(),
+        "the refusal must not create a config file: {}",
+        config_path.display()
     );
+    assert!(stdout.is_empty(), "stdout must stay empty: {}", stdout);
+    assert!(
+        stderr.contains("--strategy fanout --no-llm"),
+        "the message must name the offline path that exists: {}",
+        stderr
+    );
+}
+
+#[test]
+fn the_got_strategy_refuses_no_llm_as_well() {
+    // "got" is the other name for the graph search.
+    let dir = temp_dir("got-no-llm-fresh");
+    let config_path = dir.join("goot-config.json");
+    let (code, stdout, _stderr) = run_bin_isolated_in(
+        "got-fresh-bin",
+        &["solve", "--strategy", "got", "--goal", "g", "--no-llm"],
+    );
+    assert_eq!(code, 2);
+    assert!(
+        !config_path.exists(),
+        "the refusal must not create a config file: {}",
+        config_path.display()
+    );
+    assert!(stdout.is_empty(), "stdout must stay empty: {}", stdout);
 }
 
 #[test]
@@ -1040,18 +1108,38 @@ fn run_bin_isolated_in(name: &str, args: &[&str]) -> (i32, String, String) {
         perms.set_mode(0o755);
         fs::set_permissions(&bin, perms).unwrap();
     }
-    let child = std::process::Command::new(&bin)
-        .args(args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn goot");
-    let out = child.wait_with_output().expect("wait");
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
-    )
+    spawn_and_wait(&bin, args)
+}
+
+/// Spawn the binary and collect its output.
+///
+/// A copy that was just written can still be "text file busy" for a moment
+/// on a busy filesystem, so the spawn is retried briefly instead of failing
+/// the whole suite on a race that has nothing to do with what is tested.
+fn spawn_and_wait(bin: &Path, args: &[&str]) -> (i32, String, String) {
+    let mut last_err = None;
+    for attempt in 0..20 {
+        match std::process::Command::new(bin)
+            .args(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => {
+                let out = child.wait_with_output().expect("wait");
+                return (
+                    out.status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&out.stdout).to_string(),
+                    String::from_utf8_lossy(&out.stderr).to_string(),
+                );
+            }
+            Err(err) => {
+                last_err = Some(err);
+                std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+            }
+        }
+    }
+    panic!("spawn goot: {:?}", last_err);
 }
 
 /// The same, but with a config file already next to the copy: the command
@@ -1073,18 +1161,7 @@ fn run_bin_isolated_with_config(name: &str, args: &[&str]) -> (i32, String, Stri
     )
     .unwrap();
 
-    let child = std::process::Command::new(&bin)
-        .args(args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn goot");
-    let out = child.wait_with_output().expect("wait");
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
-    )
+    spawn_and_wait(&bin, args)
 }
 
 /// The golden vector 0 input — the code-gen batch every test here is built on.

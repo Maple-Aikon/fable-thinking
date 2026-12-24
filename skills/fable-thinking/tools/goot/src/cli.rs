@@ -291,6 +291,24 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
     // and then have the command ask for a key.
     let solve_has_offline_path =
         command == "solve" && options.no_llm && options.strategy == "fanout";
+
+    // A graph search has no offline path at all: every node is written by
+    // the model. "goot graph --no-llm" and "goot solve --strategy graph
+    // --no-llm" are therefore a mistake, not a request for the offline
+    // path. This is checked BEFORE the first run creates the config file,
+    // so the answer is the same on a fresh checkout as on a machine that
+    // already has one -- and the mistake leaves no file behind.
+    if options.no_llm && graph_search(&command, &options.strategy) {
+        eprintln!(
+            "goot: --no-llm is not available for a graph search.\n\
+             Every node of the graph is written and judged by the model, so there is no offline \
+version of it.\n\
+             Use `goot solve --strategy fanout --no-llm` to score the branches you already have, \
+or set \"api_key\" to let the model write the graph."
+        );
+        return 2;
+    }
+
     let config = match config::load(&config_path) {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -710,21 +728,19 @@ fn graph_config(options: &Options) -> graph::GraphConfig {
     }
 }
 
+/// True when this invocation is a graph search: the "graph" command, or a
+/// "solve" that was told to use the graph strategy.
+fn graph_search(command: &str, strategy: &str) -> bool {
+    command == "graph" || (command == "solve" && matches!(strategy, "graph" | "got"))
+}
+
 fn cmd_graph(options: &Options, settings: &config::Config, settings_path: &Path) -> i32 {
     if options.goal.is_none() {
         eprintln!("goot graph: --goal is required (the end-state, option-free)");
         return 2;
     }
-    if options.no_llm {
-        eprintln!(
-            "goot graph: --no-llm is not available for a graph search.\n\
-             Every node of the graph is written and judged by the model, so there is no offline \
-version of it. Use `goot solve --strategy fanout --no-llm` to score the branches you already \
-have, or set \"api_key\" in {} to let the model write the graph.",
-            settings_path.display()
-        );
-        return 2;
-    }
+    // A graph search has no offline path (see graph_search): the pre-flight
+    // check in main refuses --no-llm before the config is even created.
     let client = match build_llm(options, settings) {
         Some(client) => client,
         None => {
