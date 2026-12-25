@@ -256,7 +256,7 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
     retention = caveat_retention(record["merge_caveats"], record["merged_answer"])
     record.update(retention)
 
-    if not record["merged_answer"]:
+    if not record["merged_answer"] or record.get("merge_empty"):
         # A real outcome, not a harness error: the red team killed
         # everything, so there was nothing to merge. The run stays in the
         # summary (it counts towards the empty-merge rate) but it has no

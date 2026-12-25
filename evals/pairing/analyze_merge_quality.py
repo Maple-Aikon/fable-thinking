@@ -81,8 +81,22 @@ def main(argv: list[str]) -> int:
     rows = load(argv[1])
 
     failed = [r for r in rows if r.get("error")]
-    scored = [r for r in rows if not r.get("error") and r.get("rubric_total") is not None]
-    no_answer = [r for r in rows if r.get("no_answer")]
+    # A run whose red team killed every branch has no answer. It counts
+    # towards the empty rate of its arm, but it is NOT a rubric score of
+    # zero: a missing answer and a bad answer are different things.
+    no_answer = [
+        r
+        for r in rows
+        if not r.get("error")
+        and (r.get("no_answer") or r.get("merge_empty") or not r.get("merged_answer"))
+    ]
+    scored = [
+        r
+        for r in rows
+        if not r.get("error")
+        and r.get("rubric_total") is not None
+        and r not in no_answer
+    ]
 
     print(f"rows: {len(rows)}  scored: {len(scored)}  no answer: {len(no_answer)}  failed: {len(failed)}")
     if failed:
@@ -104,12 +118,17 @@ def main(argv: list[str]) -> int:
         n = len(arm_rows)
         totals = [r["rubric_total"] for r in arm_rows]
         floor_clean = sum(1 for r in arm_rows if (r.get("merge_floor") or {}).get("clean"))
-        ret = [r.get("caveat_retention", 0.0) for r in arm_rows]
+        ret = [r.get("caveat_retention") or 0.0 for r in arm_rows]
         merged = [len(r.get("merged_ids") or []) for r in arm_rows]
         empty_arm = sum(
             1
             for row in rows
-            if row.get("arm") == arm and row.get("no_answer")
+            if row.get("arm") == arm
+            and (
+                row.get("no_answer")
+                or row.get("merge_empty")
+                or not row.get("merged_answer")
+            )
         )
         print(
             f"{arm:<13} {n:>3}  {median(totals):>10.1f}  {sum(totals)/n:6.1f}   "
