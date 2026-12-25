@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Recompute the merge-quality numbers from the raw rows.
+
+The report quotes sign tests on the paired differences of the rubric
+score, and the two deterministic checks (Floor coverage, caveat
+retention). None of that is in the summary file the harness writes, so
+this script recomputes all of it from the JSONL rows.
+
+Usage:
+    python3 evals/pairing/analyze_merge_quality.py \
+        evals/pairing/results/merge-quality-2026-12-25.jsonl
+
+The p-value is the same two-sided exact form the other script uses:
+2 * P(X <= min(b, c)) with X ~ Bin(b + c, 0.5).
+
+A note on what a run with no answer means. When the red team killed
+every branch there is nothing to merge, so there is no rubric score.
+Those runs are kept in the count (they are part of the arm) but they
+are not treated as a score of zero: a missing answer is a different
+thing from a bad answer, and scoring it as zero would silently
+punish one arm for a kill pattern it was measured on elsewhere.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections import defaultdict
+from math import comb
+
+
+def mcnemar_exact(b: int, c: int) -> float:
+    """Two-sided exact McNemar: 2 * P(X <= min(b, c)), X ~ Bin(b+c, 0.5)."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    smaller = min(b, c)
+    tail = sum(comb(n, k) for k in range(smaller + 1))
+    return min(1.0, 2.0 * tail / (2.0**n))
+
+
+def holm(pvalues: list[float]) -> list[float]:
+    order = sorted(range(len(pvalues)), key=lambda i: pvalues[i])
+    adjusted = [0.0] * len(pvalues)
+    running = 0.0
+    m = len(pvalues)
+    for rank, idx in enumerate(order):
+        running = max(running, (m - rank) * pvalues[idx])
+        adjusted[idx] = min(1.0, running)
+    return adjusted
+
+
+def load(path: str) -> list[dict]:
+    rows = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def pair_key(row: dict) -> tuple:
+    return (row.get("fixture", 0), row.get("repeat", 0))
+
+
+def median(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    rows = load(argv[1])
+
+    failed = [r for r in rows if r.get("error")]
+    scored = [r for r in rows if not r.get("error") and r.get("rubric_total") is not None]
+    no_answer = [r for r in rows if r.get("no_answer")]
+
+    print(f"rows: {len(rows)}  scored: {len(scored)}  no answer: {len(no_answer)}  failed: {len(failed)}")
+    if failed:
+        counts: dict[str, int] = defaultdict(int)
+        for row in failed:
+            counts[row.get("error", "?")] += 1
+        for reason, n in sorted(counts.items()):
+            print(f"  failure x{n}: {reason}")
+    print()
+
+    by_arm: dict[str, dict[tuple, dict]] = defaultdict(dict)
+    for row in scored:
+        by_arm[row["arm"]][pair_key(row)] = row
+    arms = sorted(by_arm)
+
+    print("arm            n   rubric median   mean   Floor clean   caveat ret.   branches merged   no answer")
+    for arm in arms:
+        arm_rows = list(by_arm[arm].values())
+        n = len(arm_rows)
+        totals = [r["rubric_total"] for r in arm_rows]
+        floor_clean = sum(1 for r in arm_rows if (r.get("merge_floor") or {}).get("clean"))
+        ret = [r.get("caveat_retention", 0.0) for r in arm_rows]
+        merged = [len(r.get("merged_ids") or []) for r in arm_rows]
+        empty_arm = sum(
+            1
+            for row in rows
+            if row.get("arm") == arm and row.get("no_answer")
+        )
+        print(
+            f"{arm:<13} {n:>3}  {median(totals):>10.1f}  {sum(totals)/n:6.1f}   "
+            f"{floor_clean:>4}/{n:<4}  {sum(ret)/n:6.2f}    {sum(merged)/n:8.2f}   {empty_arm:>6}"
+        )
+    print()
+
+    def sign_test(a: str, b: str, metric) -> tuple[int, int, int, float]:
+        shared = sorted(set(by_arm[a]) & set(by_arm[b]))
+        diffs = [metric(by_arm[a][k]) - metric(by_arm[b][k]) for k in shared]
+        pos = sum(1 for d in diffs if d > 0)
+        neg = sum(1 for d in diffs if d < 0)
+        tie = sum(1 for d in diffs if d == 0)
+        return pos, neg, tie, mcnemar_exact(pos, neg)
+
+    comparisons = [
+        ("w4-noobj", "w2-noobj", "width, no objection"),
+        ("w4-obj", "w2-obj", "width, with objection"),
+        ("w2-obj", "w2-noobj", "objection, narrow shortlist"),
+        ("w4-obj", "w4-noobj", "objection, wide shortlist"),
+    ]
+    results = []
+    for a, b, label in comparisons:
+        pos, neg, tie, p = sign_test(a, b, lambda r: r["rubric_total"])
+        results.append((label, len(set(by_arm[a]) & set(by_arm[b])), pos, neg, tie, p))
+    adjusted = holm([r[5] for r in results])
+
+    print("sign test on the paired difference of the rubric score (A = first column)")
+    print("comparison                      pairs   A>B   B>A  tie      p raw     p Holm")
+    for (label, pairs, pos, neg, tie, p), holm_p in zip(results, adjusted):
+        print(f"{label:<30} {pairs:>5}  {pos:>5} {neg:>5}  {tie:>3}  {p:.6f}  {holm_p:.4f}")
+    print()
+
+    print("sign test on the paired difference of the caveat retention (A = first column)")
+    print("comparison                      pairs   A>B   B>A  tie      p raw     p Holm")
+    results2 = []
+    for a, b, label in comparisons:
+        pos, neg, tie, p = sign_test(a, b, lambda r: r.get("caveat_retention", 0.0))
+        results2.append((label, len(set(by_arm[a]) & set(by_arm[b])), pos, neg, tie, p))
+    adjusted2 = holm([r[5] for r in results2])
+    for (label, pairs, pos, neg, tie, p), holm_p in zip(results2, adjusted2):
+        print(f"{label:<30} {pairs:>5}  {pos:>5} {neg:>5}  {tie:>3}  {p:.6f}  {holm_p:.4f}")
+    print()
+
+    print("sign test on the paired difference of the number of merged branches (A = first column)")
+    print("comparison                      pairs   A>B   B>A  tie      p raw     p Holm")
+    results3 = []
+    for a, b, label in comparisons:
+        pos, neg, tie, p = sign_test(a, b, lambda r: len(r.get("merged_ids") or []))
+        results3.append((label, len(set(by_arm[a]) & set(by_arm[b])), pos, neg, tie, p))
+    adjusted3 = holm([r[5] for r in results3])
+    for (label, pairs, pos, neg, tie, p), holm_p in zip(results3, adjusted3):
+        print(f"{label:<30} {pairs:>5}  {pos:>5} {neg:>5}  {tie:>3}  {p:.6f}  {holm_p:.4f}")
+    print()
+
+    # per-fixture spread, to show whether the direction is stable
+    print("rubric median per fixture and arm")
+    fixtures = sorted({r.get("fixture", 0) for r in scored})
+    header = "fixture  " + "  ".join(f"{a:>12}" for a in arms)
+    print(header)
+    for fx in fixtures:
+        cells = []
+        for arm in arms:
+            vals = [r["rubric_total"] for r in by_arm[arm].values() if r.get("fixture", 0) == fx]
+            cells.append(f"{median(vals):>12.1f}" if vals else f"{'-':>12}")
+        print(f"{fx:<8} " + "  ".join(cells))
+    print()
+
+    # timing, because a slow arm loses samples non-randomly
+    print("elapsed seconds per arm (median / max)")
+    for arm in arms:
+        vals = [r.get("merge_elapsed_s", 0.0) for r in by_arm[arm].values()]
+        print(f"  {arm:<13} {median(vals):6.1f} / {max(vals):6.1f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

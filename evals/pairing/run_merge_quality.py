@@ -41,7 +41,7 @@ Usage
     python3 evals/pairing/run_merge_quality.py \
         --fixture /tmp/ab/A-1/solve.json \
         --goot /tmp/ab/goot-merge \
-        --merge-model free-ais --judge-model gemini-pro-ai \
+        --merge-model free-ais --judge-model local-qwen-pro \
         --repeats 10 --parallel 2 \
         --out evals/pairing/results/merge-quality-<date>.jsonl
 
@@ -311,6 +311,7 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
         return record
 
     record["judge_degraded"] = bool(judged.get("degraded"))
+    record["judge_stderr_tail"] = score_err.strip().splitlines()[-1] if score_err.strip() else ""
     if record["judge_degraded"]:
         # The judge fell back to the offline scorer. A heuristic score is
         # NOT a judgement, so it is dropped instead of being averaged in.
@@ -479,7 +480,7 @@ def main():
     parser.add_argument("--goot", required=True, help="path to the goot binary")
     parser.add_argument("--base-url", default="http://127.0.0.1:8799/v1")
     parser.add_argument("--merge-model", default="free-ais")
-    parser.add_argument("--judge-model", default="deepseek-flash-ai")
+    parser.add_argument("--judge-model", default="local-qwen-pro")
     parser.add_argument("--api-key", default="sk-local")
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=600)
