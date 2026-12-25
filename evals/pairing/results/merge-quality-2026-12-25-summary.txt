@@ -1,0 +1,41 @@
+rows: 160  scored: 155  no answer: 5  failed: 0
+
+arm            n   rubric median   mean   Floor clean   caveat ret.   branches merged   no answer
+w2-noobj       40        53.5    54.5     36/40      0.72        2.00        0
+w2-obj         40        54.0    54.3     37/40      0.78        2.00        0
+w4-noobj       40        53.5    54.6     32/40      0.72        1.90        0
+w4-obj         35        53.0    54.2     35/35      0.80        1.74        5
+
+sign test on the paired difference of the rubric score (A = first column)
+comparison                      pairs   A>B   B>A  tie      p raw     p Holm
+width, no objection               40     21    17    2  0.627103  1.0000
+width, with objection             35     15    15    5  1.000000  1.0000
+objection, narrow shortlist       40     21    18    1  0.749259  1.0000
+objection, wide shortlist         35     11    20    4  0.149613  0.5985
+
+sign test on the paired difference of the caveat retention (A = first column)
+comparison                      pairs   A>B   B>A  tie      p raw     p Holm
+width, no objection               40      8     6   26  0.790527  1.0000
+width, with objection             35     11     7   17  0.480682  1.0000
+objection, narrow shortlist       40     14    10   16  0.541256  1.0000
+objection, wide shortlist         35     13     8   14  0.383310  1.0000
+
+sign test on the paired difference of the number of merged branches (A = first column)
+comparison                      pairs   A>B   B>A  tie      p raw     p Holm
+width, no objection               40      0     4   36  0.125000  0.3750
+width, with objection             35      0     9   26  0.003906  0.0156
+objection, narrow shortlist       40      0     0   40  1.000000  1.0000
+objection, wide shortlist         35      2     7   26  0.179688  0.3750
+
+rubric median per fixture and arm
+fixture      w2-noobj        w2-obj      w4-noobj        w4-obj
+0                58.5          60.0          61.0          62.0
+1                50.0          50.0          49.5          50.0
+2                53.5          54.0          55.0          54.0
+3                52.5          53.5          49.5          52.0
+
+elapsed seconds per arm (median / max)
+  w2-noobj        53.7 /  340.5
+  w2-obj          43.9 /  257.3
+  w4-noobj        37.1 /  350.8
+  w4-obj          39.3 /  219.2

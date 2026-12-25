@@ -1,0 +1,205 @@
+{
+  "arms": {
+    "w2-noobj": {
+      "n": 40,
+      "judged": 40,
+      "judge_degraded": 0,
+      "rubric_total_mean": 54.45,
+      "rubric_total_median": 54.0,
+      "rubric_total_min": 36.00000000000001,
+      "rubric_total_max": 71,
+      "caveat_retention_mean": 0.725,
+      "floor_clean": 36,
+      "floor_n": 40,
+      "kept_empty": 0,
+      "no_answer": 0,
+      "merge_degraded": 1,
+      "merged_branches_mean": 2.0
+    },
+    "w2-obj": {
+      "n": 40,
+      "judged": 40,
+      "judge_degraded": 0,
+      "rubric_total_mean": 54.27,
+      "rubric_total_median": 54.0,
+      "rubric_total_min": 38,
+      "rubric_total_max": 69,
+      "caveat_retention_mean": 0.775,
+      "floor_clean": 37,
+      "floor_n": 40,
+      "kept_empty": 0,
+      "no_answer": 0,
+      "merge_degraded": 1,
+      "merged_branches_mean": 2.0
+    },
+    "w4-noobj": {
+      "n": 40,
+      "judged": 40,
+      "judge_degraded": 0,
+      "rubric_total_mean": 54.62,
+      "rubric_total_median": 54.0,
+      "rubric_total_min": 44,
+      "rubric_total_max": 69,
+      "caveat_retention_mean": 0.725,
+      "floor_clean": 32,
+      "floor_n": 40,
+      "kept_empty": 0,
+      "no_answer": 0,
+      "merge_degraded": 3,
+      "merged_branches_mean": 1.9
+    },
+    "w4-obj": {
+      "n": 40,
+      "judged": 40,
+      "judge_degraded": 0,
+      "rubric_total_mean": 47.42,
+      "rubric_total_median": 52,
+      "rubric_total_min": 0,
+      "rubric_total_max": 69,
+      "caveat_retention_mean": 0.8,
+      "floor_clean": 35,
+      "floor_n": 40,
+      "kept_empty": 5,
+      "no_answer": 0,
+      "merge_degraded": 5,
+      "merged_branches_mean": 1.52
+    }
+  },
+  "comparisons": [],
+  "rubric_total_sign_tests": {
+    "wide_vs_narrow_noobj": {
+      "n": 38,
+      "pos": 17,
+      "neg": 21,
+      "ties": 2,
+      "p": 0.627103
+    },
+    "wide_vs_narrow_obj": {
+      "n": 35,
+      "pos": 20,
+      "neg": 15,
+      "ties": 5,
+      "p": 0.49956
+    },
+    "objection_vs_none_narrow": {
+      "n": 39,
+      "pos": 18,
+      "neg": 21,
+      "ties": 1,
+      "p": 0.749259
+    },
+    "objection_vs_none_wide": {
+      "n": 36,
+      "pos": 25,
+      "neg": 11,
+      "ties": 4,
+      "p": 0.028817
+    }
+  },
+  "rubric_total_sign_tests_holm": {
+    "objection_vs_none_wide": 0.115268,
+    "wide_vs_narrow_obj": 1.0,
+    "wide_vs_narrow_noobj": 1.0,
+    "objection_vs_none_narrow": 1.0
+  },
+  "caveat_retention_sign_tests": {
+    "wide_vs_narrow_noobj": {
+      "n": 14,
+      "pos": 6,
+      "neg": 8,
+      "ties": 26,
+      "p": 0.790527
+    },
+    "wide_vs_narrow_obj": {
+      "n": 18,
+      "pos": 7,
+      "neg": 11,
+      "ties": 17,
+      "p": 0.480682
+    },
+    "objection_vs_none_narrow": {
+      "n": 24,
+      "pos": 10,
+      "neg": 14,
+      "ties": 16,
+      "p": 0.541256
+    },
+    "objection_vs_none_wide": {
+      "n": 21,
+      "pos": 8,
+      "neg": 13,
+      "ties": 14,
+      "p": 0.38331
+    }
+  },
+  "caveat_retention_sign_tests_holm": {
+    "objection_vs_none_wide": 1.0,
+    "wide_vs_narrow_obj": 1.0,
+    "objection_vs_none_narrow": 1.0,
+    "wide_vs_narrow_noobj": 1.0
+  },
+  "confound_merged_branches": {
+    "w2-noobj": 2.0,
+    "w2-obj": 2.0,
+    "w4-noobj": 1.9,
+    "w4-obj": 1.52
+  },
+  "comparisons_binary": [
+    {
+      "arms": [
+        "w2-noobj",
+        "w4-noobj"
+      ],
+      "outcome": "merge_degraded",
+      "paired_n": 40,
+      "a_yes_b_not": 1,
+      "a_not_b_yes": 3,
+      "mcnemar_exact_p": 0.625
+    },
+    {
+      "arms": [
+        "w2-obj",
+        "w4-obj"
+      ],
+      "outcome": "merge_degraded",
+      "paired_n": 40,
+      "a_yes_b_not": 1,
+      "a_not_b_yes": 5,
+      "mcnemar_exact_p": 0.21875
+    },
+    {
+      "arms": [
+        "w2-noobj",
+        "w2-obj"
+      ],
+      "outcome": "merge_degraded",
+      "paired_n": 40,
+      "a_yes_b_not": 1,
+      "a_not_b_yes": 1,
+      "mcnemar_exact_p": 1.0
+    },
+    {
+      "arms": [
+        "w4-noobj",
+        "w4-obj"
+      ],
+      "outcome": "merge_degraded",
+      "paired_n": 40,
+      "a_yes_b_not": 2,
+      "a_not_b_yes": 4,
+      "mcnemar_exact_p": 0.6875
+    }
+  ],
+  "config": {
+    "merge_model": "free-ais",
+    "judge_model": "local-qwen-pro",
+    "repeats": 10,
+    "fixtures": [
+      "/tmp/ab/A-1/solve.json",
+      "/tmp/ab/A-5/solve.json",
+      "/tmp/ab/B-2/solve.json",
+      "/tmp/ab/C-3/solve.json"
+    ],
+    "caveat_retention_floor": 0.5
+  }
+}
