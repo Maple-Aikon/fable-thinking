@@ -9,11 +9,17 @@
 # the check exists precisely to catch a half-landed bump, but a bump that
 # fails in CI is a bump that has to be undone by hand.
 #
-# The bump is ATOMIC: every target is read and validated and the new text
-# is computed in memory first, and only then is anything written. A tree
-# whose versions already disagree therefore leaves the working tree
-# untouched, instead of half-landed the way a bump written file by file
-# would.
+# The bump is atomic against the errors it can DETECT: every target is
+# read and validated and the new text is computed in memory first, and
+# only then is anything written. A tree whose versions already disagree
+# therefore leaves the working tree untouched, instead of half-landed the
+# way a bump written file by file would.
+#
+# It is not crash-atomic in the absolute sense: a write that fails
+# half-way is rolled back to the bytes that were read, so a failure to
+# write one file can still cost a second and third write. What it
+# guarantees is that no error the script can see leaves the tree
+# half-bumped - which is the failure the CI job actually hit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -90,9 +96,11 @@ for path, found, text, what in plan:
         # of the old string - something else carries it, and we would be
         # leaving that behind.
         raise SystemExit(
-            "the {} holds {} version(s) but {} plain occurrence(s) of {} - "
-            "not sure what would move, nothing was written".format(
-                what, len(found), n, old))
+            "the {} carries {} versions but only {} of them are the current "
+            "one ({}), so the bump would not know what to move - nothing was "
+            "written. A page that mentions an older release has to keep that "
+            "number out of the version field, or the bump has to be done by "
+            "hand".format(what, len(found), n, old))
     updates.append((path, out))
 
 # --- phase 3: write, and put the old bytes back if a write fails ----------

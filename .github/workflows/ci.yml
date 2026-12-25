@@ -72,6 +72,12 @@ jobs:
       - name: The version is the same everywhere
         run: bash scripts/check-versions.sh
 
+      # The bump script promises it cannot land half-way. Nothing checked
+      # that promise until now, so the promise was only as good as the
+      # comment that made it.
+      - name: The version bump cannot land half-way
+        run: bash scripts/test-bump-version.sh
+
       - name: The JSON manifests parse
         run: |
           python3 -m json.tool .claude-plugin/plugin.json > /dev/null
