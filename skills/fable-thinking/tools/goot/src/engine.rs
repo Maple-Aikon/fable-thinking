@@ -186,25 +186,12 @@ pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, St
         // promotes a branch nobody has examined. With `keep + 2` the
         // red team also sees the runners-up, and a kill among the top
         // `keep` promotes an examined branch instead of an unexamined one.
-        let shortlist_ids = top_ids(&scores, config.keep.max(2) + 2);
-        let shortlist: Vec<AttackCandidate> = shortlist_ids
-            .iter()
-            .filter_map(|id| {
-                branches
-                    .iter()
-                    .find(|b| &b.id == id)
-                    .map(|b| {
-                        // The judge already wrote an objection for this
-                        // branch. It is a lead for the red team, not a kill.
-                        let objection = scores
-                            .iter()
-                            .find(|score| &score.branch_id == id)
-                            .map(|score| score.killer.clone())
-                            .unwrap_or_default();
-                        AttackCandidate::with_objection(b.id.clone(), b.text.clone(), objection)
-                    })
-            })
-            .collect();
+        let shortlist = build_shortlist(
+            &scores,
+            &branches,
+            config.keep.max(2) + 2,
+            true,
+        );
         let attack = if shortlist.is_empty() {
             None
         } else {
@@ -768,7 +755,14 @@ pub fn attack_shortlist(
     let prompt = prompts::attack_shortlist(&config.goal, &config.ask, shortlist);
     let reply = llm.chat(&prompt.system, &prompt.user, config.temperature_judge)?;
     let parsed = extract_json_object(&reply.content).and_then(|block| Json::parse(&block).ok());
+    Ok(report_from_reply(parsed, shortlist))
+}
 
+/// Read the red team's reply into a report.
+///
+/// Split out of `attack_shortlist` so the replay path can parse a reply it
+/// has already fetched, without asking the model a second time.
+fn report_from_reply(parsed: Option<Json>, shortlist: &[AttackCandidate]) -> AttackReport {
     let mut report = AttackReport {
         killed_ids: Vec::new(),
         kills: Vec::new(),
@@ -859,7 +853,134 @@ pub fn attack_shortlist(
             .to_string();
     }
 
-    Ok(report)
+    report
+}
+
+/// The branches the red team is asked about, in the order it sees them.
+///
+/// The order is the score order (best first), so the shortlist is the
+/// branches that can reach the merge plus the runners-up. `width` is how
+/// many branches the red team looks at; `with_objection` says whether the
+/// judge's objection travels with each branch.
+///
+/// `run()` calls this with the production settings, so the shipped run
+/// behaves exactly as before. The replay path calls it with other widths
+/// and with the objection switched off, on the same frozen branches and
+/// scores — that is what makes two arms comparable.
+pub fn build_shortlist(
+    scores: &[Score],
+    branches: &[Branch],
+    width: usize,
+    with_objection: bool,
+) -> Vec<AttackCandidate> {
+    let ids = top_ids(scores, width);
+    ids.iter()
+        .filter_map(|id| {
+            branches.iter().find(|b| &b.id == id).map(|b| {
+                // The judge already wrote an objection for this branch. It
+                // is a lead for the red team, not a kill.
+                let objection = if with_objection {
+                    scores
+                        .iter()
+                        .find(|score| &score.branch_id == id)
+                        .map(|score| score.killer.clone())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                AttackCandidate::with_objection(b.id.clone(), b.text.clone(), objection)
+            })
+        })
+        .collect()
+}
+
+/// What one replayed red-team pass produced.
+#[derive(Debug, Clone)]
+pub struct ReplayOutcome {
+    /// The branches the red team was shown, in order.
+    pub shortlist: Vec<String>,
+    /// Every branch the red team named, with or without a reason.
+    pub kills: Vec<Kill>,
+    /// The branches the red team actually killed (a reason is required).
+    pub killed_ids: Vec<String>,
+    /// The branches that survived pruning, i.e. what the merge would take.
+    pub kept: Vec<String>,
+    /// True when the red team killed everything: there is no answer to merge.
+    pub kept_empty: bool,
+    /// The red team's objection to the shortlist as a whole.
+    pub objection: String,
+    /// The weakest link the red team saw in the merge.
+    pub weakest_link: String,
+    /// The user prompt that was sent, so a reader can check what the red
+    /// team saw.
+    pub prompt: String,
+    /// The raw reply, so a reader can check what the red team said.
+    pub response: String,
+    /// The model label the transport reported.
+    pub llm_label: String,
+    /// True when the red team's output could not be read at all.
+    pub degraded: bool,
+}
+
+/// Replay the red team on frozen branches and scores.
+///
+/// The generation and the judging are NOT repeated: the branches and their
+/// scores come from the caller. Only the red team runs again. That is the
+/// point — two arms of a comparison then differ in the red team's prompt
+/// alone, not in the branches they argue about.
+///
+/// `width` is how many branches the red team sees; `with_objection` says
+/// whether the judge's objection travels with each branch.
+pub fn replay_attack(
+    llm: &dyn Llm,
+    goal: &str,
+    ask: &str,
+    keep: usize,
+    branches: &[Branch],
+    scores: &[Score],
+    width: usize,
+    with_objection: bool,
+) -> Result<ReplayOutcome, String> {
+    let shortlist = build_shortlist(scores, branches, width, with_objection);
+    let shortlist_ids: Vec<String> = shortlist.iter().map(|c| c.id.clone()).collect();
+
+    if shortlist.is_empty() {
+        return Ok(ReplayOutcome {
+            shortlist: shortlist_ids,
+            kills: Vec::new(),
+            killed_ids: Vec::new(),
+            kept: Vec::new(),
+            kept_empty: true,
+            objection: String::new(),
+            weakest_link: String::new(),
+            prompt: String::new(),
+            response: String::new(),
+            llm_label: llm.label(),
+            degraded: true,
+        });
+    }
+
+    let prompt = prompts::attack_shortlist(goal, ask, &shortlist);
+    let reply = llm.chat(&prompt.system, &prompt.user, 0.7)?;
+    let parsed = extract_json_object(&reply.content).and_then(|block| Json::parse(&block).ok());
+    let report = report_from_reply(parsed, &shortlist);
+
+    let killed = report.killed_ids.clone();
+    let kept = prune(scores, &killed, keep);
+
+    Ok(ReplayOutcome {
+        shortlist: shortlist_ids,
+        kills: report.kills.clone(),
+        killed_ids: killed,
+        kept_empty: kept.is_empty(),
+        kept,
+        objection: report.objection.clone(),
+        weakest_link: report.weakest_link.clone(),
+        prompt: prompt.user.clone(),
+        response: reply.content.clone(),
+        llm_label: llm.label(),
+        degraded: !report.parsed,
+    })
 }
 
 /// Keep the best `keep` branches that were not killed.
@@ -927,6 +1048,8 @@ fn closest_branch(text: &str, branches: &[Branch]) -> (String, String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::{ClosureLlm, Reply};
+    use std::sync::{Arc, Mutex};
 
     fn config() -> PipelineConfig {
         PipelineConfig {
@@ -1175,5 +1298,227 @@ mod tests {
     #[test]
     fn rejects_unparsable_judge_output() {
         assert!(parse_judge("the branch looks fine to me").is_none());
+    }
+
+    // --------------------------------------------------------- replay ------
+
+    /// Three branches, three scores, so the shortlist order is decided by
+    /// the score and not by the order of the array.
+    fn replay_fixture() -> (Vec<Branch>, Vec<Score>) {
+        let branches = vec![
+            Branch {
+                id: "b1".to_string(),
+                persona: "p".to_string(),
+                persona_name: "P".to_string(),
+                max_similarity: 0.1,
+                regenerated: false,
+                summary: "the first branch".to_string(),
+                prompt_tokens: 10,
+                completion_tokens: 20,
+                text: "the first branch text".to_string(),
+            },
+            Branch {
+                id: "b2".to_string(),
+                persona: "q".to_string(),
+                persona_name: "Q".to_string(),
+                max_similarity: 0.2,
+                regenerated: false,
+                summary: "the second branch".to_string(),
+                prompt_tokens: 10,
+                completion_tokens: 20,
+                text: "the second branch text".to_string(),
+            },
+            Branch {
+                id: "b3".to_string(),
+                persona: "r".to_string(),
+                persona_name: "R".to_string(),
+                max_similarity: 0.3,
+                regenerated: false,
+                summary: "the third branch".to_string(),
+                prompt_tokens: 10,
+                completion_tokens: 20,
+                text: "the third branch text".to_string(),
+            },
+        ];
+        let scores = vec![
+            Score {
+                branch_id: "b1".to_string(),
+                total: 9.0,
+                source: ScoreSource::LlmJudge,
+                dims: std::collections::BTreeMap::new(),
+                weakest_link: "the mechanism".to_string(),
+                killer: "the judge's objection to b1".to_string(),
+            },
+            Score {
+                branch_id: "b2".to_string(),
+                total: 7.0,
+                source: ScoreSource::LlmJudge,
+                dims: std::collections::BTreeMap::new(),
+                weakest_link: String::new(),
+                killer: String::new(),
+            },
+            Score {
+                branch_id: "b3".to_string(),
+                total: 5.0,
+                source: ScoreSource::LlmJudge,
+                dims: std::collections::BTreeMap::new(),
+                weakest_link: String::new(),
+                killer: String::new(),
+            },
+        ];
+        (branches, scores)
+    }
+
+    /// A red team that kills `b2` with a reason and says nothing about the
+    /// others. The prompt it saw is kept so a test can check it.
+    fn killing_red_team(prompt: Arc<Mutex<String>>) -> ClosureLlm {
+        ClosureLlm::new("test", move |_system: &str, user: &str, _temp: f64| {
+            *prompt.lock().unwrap() = user.to_string();
+            Ok(Reply {
+                content: r#"{"kills":[{"id":"b2","reason":"the mechanism does not hold"}],"objection":"one branch is unusable","weakest_link_of_merge":"the merge drops a constraint","verdict":"SURVIVES"}"#.to_string(),
+                prompt_tokens: 1,
+                completion_tokens: 1,
+            })
+        })
+    }
+
+    #[test]
+    fn the_shortlist_puts_the_objection_in_the_prompt() {
+        let (branches, scores) = replay_fixture();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let llm = killing_red_team(Arc::clone(&seen));
+
+        let _outcome = replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 2, true)
+            .expect("the replay should run");
+
+        let prompt = seen.lock().unwrap().clone();
+        assert!(
+            prompt.contains("the judge's objection to b1"),
+            "the objection should travel into the prompt: {}",
+            prompt
+        );
+        assert!(prompt.contains("b1"));
+        assert!(prompt.contains("b2"));
+    }
+
+    #[test]
+    fn the_objection_stays_out_of_the_prompt_when_it_is_switched_off() {
+        let (branches, scores) = replay_fixture();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let llm = killing_red_team(Arc::clone(&seen));
+
+        replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 2, false)
+            .expect("the replay should run");
+
+        let prompt = seen.lock().unwrap().clone();
+        assert!(
+            !prompt.contains("the judge's objection to b1"),
+            "the objection should not travel into the prompt: {}",
+            prompt
+        );
+        // The branch text is still there: only the objection is left out.
+        assert!(prompt.contains("the first branch text"));
+    }
+
+    #[test]
+    fn a_kill_with_a_reason_takes_the_branch_out_of_the_kept_set() {
+        let (branches, scores) = replay_fixture();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let llm = killing_red_team(Arc::clone(&seen));
+
+        let outcome = replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 2, true)
+            .expect("the replay should run");
+
+        assert_eq!(outcome.killed_ids, vec!["b2".to_string()]);
+        assert!(!outcome.kept.contains(&"b2".to_string()), "b2 was killed");
+        // keep = 2, one branch died, so the second best one fills the slot.
+        assert_eq!(outcome.kept.len(), 2);
+        assert!(outcome.kept.contains(&"b1".to_string()));
+        assert!(outcome.kept.contains(&"b3".to_string()));
+        assert!(!outcome.kept_empty);
+        assert!(!outcome.degraded);
+        assert_eq!(outcome.objection, "one branch is unusable");
+    }
+
+    #[test]
+    fn a_nameless_kill_does_not_take_the_branch_out() {
+        let (branches, scores) = replay_fixture();
+        let llm = ClosureLlm::new("test", |_s: &str, _u: &str, _t: f64| {
+            Ok(Reply {
+                content: r#"{"kills":[{"id":"b2"}],"objection":"","weakest_link_of_merge":"","verdict":"SURVIVES"}"#
+                    .to_string(),
+                prompt_tokens: 1,
+                completion_tokens: 1,
+            })
+        });
+
+        let outcome = replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 2, true)
+            .expect("the replay should run");
+
+        // The branch was named, so the reader sees it...
+        assert_eq!(outcome.kills.len(), 1);
+        assert_eq!(outcome.kills[0].branch_id, "b2");
+        assert_eq!(outcome.kills[0].reason, "");
+        // ...but a kill with no reason is not a kill.
+        assert!(outcome.killed_ids.is_empty());
+        assert!(outcome.kept.contains(&"b2".to_string()));
+    }
+
+    #[test]
+    fn killing_everything_leaves_nothing_to_merge() {
+        let (branches, scores) = replay_fixture();
+        let llm = ClosureLlm::new("test", |_s: &str, _u: &str, _t: f64| {
+            Ok(Reply {
+                content: r#"{"kills":[{"id":"b1","reason":"a"},{"id":"b2","reason":"b"},{"id":"b3","reason":"c"}],"objection":"all of them","weakest_link_of_merge":"everything","verdict":"KILLED"}"#
+                    .to_string(),
+                prompt_tokens: 1,
+                completion_tokens: 1,
+            })
+        });
+
+        let outcome = replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 3, true)
+            .expect("the replay should run");
+
+        assert!(outcome.kept_empty, "nothing survived");
+        assert!(outcome.kept.is_empty());
+        assert_eq!(outcome.killed_ids.len(), 3);
+        // The mechanism is safe: it never revives a killed branch.
+        assert!(!outcome.kept.contains(&"b1".to_string()));
+    }
+
+    #[test]
+    fn a_wider_shortlist_shows_more_branches() {
+        let (branches, scores) = replay_fixture();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let llm = killing_red_team(Arc::clone(&seen));
+
+        let narrow =
+            replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 2, true).expect("run");
+        let wide =
+            replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 3, true).expect("run");
+
+        assert_eq!(narrow.shortlist.len(), 2);
+        assert_eq!(wide.shortlist.len(), 3);
+        // The best branch comes first in both: the order follows the score.
+        assert_eq!(narrow.shortlist[0], "b1");
+        assert_eq!(wide.shortlist[0], "b1");
+    }
+
+    #[test]
+    fn a_reply_that_cannot_be_read_is_degraded() {
+        let (branches, scores) = replay_fixture();
+        let llm = ClosureLlm::new("test", |_s: &str, _u: &str, _t: f64| {
+            Ok(Reply {
+                content: "I would rather not.".to_string(),
+                prompt_tokens: 1,
+                completion_tokens: 1,
+            })
+        });
+
+        let outcome = replay_attack(&llm, "a goal", "a question", 2, &branches, &scores, 2, true)
+            .expect("the replay should run");
+
+        assert!(outcome.degraded, "the reply could not be read");
+        assert!(outcome.killed_ids.is_empty());
     }
 }

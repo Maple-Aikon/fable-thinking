@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod config;
 pub mod engine;
+pub mod fixture;
 pub mod floor;
 pub mod graph;
 pub mod json;

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::config;
 use crate::engine::{self, Branch, Pipeline, PipelineConfig};
+use crate::fixture;
 use crate::floor;
 use crate::graph;
 use crate::json::Json;
@@ -32,6 +33,10 @@ USAGE\n\
   goot validate --spec <file.json> --validate-input <file>\n\
                         Check a text against a constraint spec. Exit 0 = it passes,\n\
                         1 = it does not, 2 = the spec or input could not be read.\n\
+  goot replay --fixture <file.json> [--shortlist <n>] [--keep <n>] [--no-objection] [--json]\n\
+                        Run the red team again on a frozen run (a fixture or a\n\
+                        pipeline.json). Only the red team runs: the branches and\n\
+                        the scores are read, not made.\n\
   goot selftest\n\
 \n\
 CORE OPTIONS\n\
@@ -49,6 +54,9 @@ CORE OPTIONS\n\
   --answer <file>          Answer file for the floor check.\n\
   --spec <file.json>       Constraint spec for validate.\n\
   --validate-input <file>  Text to check with validate.\n\
+  --fixture <file.json>     The frozen run to replay (replay).\n\
+  --shortlist <n>          How many branches the replayed red team sees.\n\
+  --no-objection           Replay without the judge's objection in the prompt.\n\
   --answer-text <text>     Inline answer for the floor check.\n\
   --temperature <f>        Sampling temperature for generation (default 0.85).\n\
   --judge-temperature <f>  Sampling temperature for the judge, attack and merge\n\
@@ -167,6 +175,12 @@ struct Options {
     spec_file: Option<String>,
     /// The text `goot validate` checks.
     validate_input: Option<String>,
+    /// The frozen run `goot replay` re-runs the red team on.
+    fixture_file: Option<String>,
+    /// How many branches the replayed red team sees.
+    shortlist: Option<usize>,
+    /// Replay the red team without the judge's objection in its prompt.
+    no_objection: bool,
     /// The shape report is not a flag any more: `goot graph` always reports
     /// the shape of the search it ran. The old flag is caught here so the
     /// user gets a pointer instead of "unknown option".
@@ -227,6 +241,9 @@ impl Default for Options {
             from_file: None,
             spec_file: None,
             validate_input: None,
+            fixture_file: None,
+            shortlist: None,
+            no_objection: false,
             removed_shape_flag: false,
             task_type: None,
             threshold: None,
@@ -351,6 +368,7 @@ or set \"api_key\" to let the model write the graph."
         "selftest" => cmd_selftest(&options),
         "score-thoughts" => cmd_score_thoughts(&options),
         "validate" => cmd_validate(&options),
+        "replay" => cmd_replay(&options, &config, &config_path),
         "version" => {
             println!("goot {}", crate::VERSION);
             0
@@ -451,6 +469,17 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                     options.validate_input = Some(v);
                 }
             }
+            "--fixture" => {
+                if let Some(v) = take_value("--fixture", &mut index) {
+                    options.fixture_file = Some(v);
+                }
+            }
+            "--shortlist" => {
+                if let Some(v) = take_value("--shortlist", &mut index) {
+                    options.shortlist = v.parse().ok();
+                }
+            }
+            "--no-objection" => options.no_objection = true,
             "--killed" => {
                 if let Some(v) = take_value("--killed", &mut index) {
                     for id in v.split(',') {
@@ -1567,6 +1596,162 @@ fn cmd_validate(options: &Options) -> i32 {
     } else {
         1
     }
+}
+
+// -------------------------------------------------------------- replay ----
+
+/// `goot replay --fixture <file>`: run the red team again on a frozen run.
+///
+/// The branches and the judge's scores come from the fixture, so nothing is
+/// generated and nothing is judged. Only the red team runs. Two replays of
+/// the same fixture with different flags therefore differ in the red team's
+/// prompt alone -- which is what makes them comparable.
+fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path) -> i32 {
+    let path = match options.fixture_file.as_ref() {
+        Some(path) => path,
+        None => {
+            eprintln!("goot replay: --fixture <file> is required");
+            return 2;
+        }
+    };
+    let frozen = match fixture::Fixture::read_any(path) {
+        Ok(frozen) => frozen,
+        Err(err) => {
+            eprintln!("goot replay: {}", err);
+            return 2;
+        }
+    };
+
+    let client = match build_llm(options, settings) {
+        Some(client) => client,
+        None => {
+            eprintln!(
+                "goot replay: needs a model — set \"api_key\" in {}.\n\
+                 A replay runs the red team only, but the red team is the model.",
+                settings_path.display()
+            );
+            return 2;
+        }
+    };
+
+    // The width of the shortlist the red team sees. Without a flag it is
+    // the production width: keep + 2.
+    let keep = if options.keep > 0 { options.keep } else { frozen.keep };
+    let width = options.shortlist.unwrap_or_else(|| keep.max(2) + 2);
+    let with_objection = !options.no_objection;
+
+    let outcome = match engine::replay_attack(
+        &client,
+        &frozen.goal,
+        &frozen.ask,
+        keep,
+        &frozen.branches,
+        &frozen.scores,
+        width,
+        with_objection,
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            eprintln!("goot replay: the model call failed ({}); nothing was produced", err);
+            return 1;
+        }
+    };
+
+    if options.json {
+        println!("{}", replay_json(&frozen, &outcome, width, with_objection).to_json_string());
+    } else {
+        println!("shortlist: {}", outcome.shortlist.join(", "));
+        println!(
+            "killed: {} · kept: {}",
+            outcome.killed_ids.len(),
+            outcome.kept.join(", ")
+        );
+        for kill in &outcome.kills {
+            if kill.reason.is_empty() {
+                println!("  {} — named without a reason, so it survives", kill.branch_id);
+            } else {
+                println!("  {} — {}", kill.branch_id, kill.reason);
+            }
+        }
+        if outcome.kept_empty {
+            println!("no branch survived pruning: there is no answer to merge");
+        }
+    }
+
+    if outcome.degraded && !options.allow_degraded {
+        eprintln!(
+            "goot replay: degraded — the red team's reply could not be read. Pass --allow-degraded to accept it anyway."
+        );
+        return 3;
+    }
+    0
+}
+
+/// The JSON a replay prints.
+fn replay_json(
+    frozen: &fixture::Fixture,
+    outcome: &engine::ReplayOutcome,
+    width: usize,
+    with_objection: bool,
+) -> Json {
+    let kills = Json::arr(
+        outcome
+            .kills
+            .iter()
+            .map(|kill| {
+                Json::obj(vec![
+                    ("id", Json::string(&kill.branch_id)),
+                    ("reason", Json::string(&kill.reason)),
+                    (
+                        "killed",
+                        Json::Bool(!kill.reason.is_empty()),
+                    ),
+                ])
+            })
+            .collect(),
+    );
+
+    Json::obj(vec![
+        ("version", Json::string(crate::VERSION)),
+        ("fixture_version", Json::num(fixture::FIXTURE_VERSION as f64)),
+        ("goal", Json::string(&frozen.goal)),
+        ("ask", Json::string(&frozen.ask)),
+        ("keep", Json::num(frozen.keep as f64)),
+        ("shortlist_width", Json::num(width as f64)),
+        ("objection_in_prompt", Json::Bool(with_objection)),
+        (
+            "shortlist",
+            Json::arr(
+                outcome
+                    .shortlist
+                    .iter()
+                    .map(|id| Json::string(id))
+                    .collect(),
+            ),
+        ),
+        (
+            "killed_ids",
+            Json::arr(
+                outcome
+                    .killed_ids
+                    .iter()
+                    .map(|id| Json::string(id))
+                    .collect(),
+            ),
+        ),
+        ("kills", kills),
+        (
+            "kept",
+            Json::arr(outcome.kept.iter().map(|id| Json::string(id)).collect()),
+        ),
+        ("kept_empty", Json::Bool(outcome.kept_empty)),
+        ("objection", Json::string(&outcome.objection)),
+        ("weakest_link_of_merge", Json::string(&outcome.weakest_link)),
+        ("degraded", Json::Bool(outcome.degraded)),
+        ("llm", Json::string(&outcome.llm_label)),
+        ("prompt", Json::string(&outcome.prompt)),
+        ("response", Json::string(&outcome.response)),
+    ])
 }
 
 // --------------------------------------------------------------- rubric ----
