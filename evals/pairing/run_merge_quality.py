@@ -362,6 +362,18 @@ def sign_test(pairs):
     return {"n": n, "pos": pos, "neg": neg, "ties": ties, "p": round(p, 6)}
 
 
+def fmt_p(p):
+    """Show a p-value without rounding a tiny one to zero.
+
+    An exact McNemar p of 2/2^53 is a real number; printing it as 0.0
+    loses the fact that it was computed at all.
+    """
+    if p is None:
+        return "n/a"
+    if p < 1e-6:
+        return "<1e-6"
+    return "{:.6f}".format(p)
+
 def mcnemar_exact(b, c):
     n = b + c
     if n == 0:
@@ -449,7 +461,7 @@ def summarise(records):
             "paired_n": len(shared),
             "a_yes_b_not": b,
             "a_not_b_yes": c,
-            "mcnemar_exact_p": round(mcnemar_exact(b, c), 6),
+            "mcnemar_exact_p": mcnemar_exact(b, c),
         }
 
     pairs = [

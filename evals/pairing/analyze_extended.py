@@ -40,6 +40,18 @@ def wilson(k, n, z=1.959963985):
     return (100 * (centre - half), 100 * (centre + half))
 
 
+def fmt_p(p):
+    """Show a p-value without rounding a tiny one to zero.
+
+    An exact McNemar p of 2/2^53 is a real number; printing it as 0.0
+    loses the fact that it was computed at all.
+    """
+    if p is None:
+        return "n/a"
+    if p < 1e-6:
+        return "<1e-6"
+    return "{:.6f}".format(p)
+
 def mcnemar_exact(b, c):
     """Two-sided exact McNemar on the discordant pairs."""
     n = b + c
@@ -96,6 +108,35 @@ def index_rows(rows):
         key = (row.get("fixture", 0), row.get("repeat", 0))
         table[key][row["arm"]] = row
     return table
+
+
+def failure_bucket(row):
+    """Which of the five ways a run can end without a usable answer.
+
+    They are reported separately because they mean different things:
+
+      answer            a merged answer was produced
+      no_survivor       the red team killed every branch -- an OUTCOME of
+                        the arm, the reply was read perfectly well
+      red_team_parse    the red team's reply could not be read -- a
+                        transport failure
+      merge_failed      the merge fell back to one branch -- a transport
+                        failure of the merge step
+      judge_or_harness  the judge could not judge, or the harness broke
+    """
+    if row.get("error"):
+        return "judge_or_harness"
+    if row.get("provider_failure"):
+        return "provider_failure"
+    if row.get("red_team_degraded"):
+        return "red_team_parse"
+    if row.get("merge_degraded") and not row.get("merge_empty"):
+        return "merge_failed"
+    if row.get("kept_empty") or row.get("merge_empty"):
+        return "no_survivor"
+    if row.get("merged_answer"):
+        return "answer"
+    return "judge_or_harness"
 
 
 def outcome(row):
@@ -193,7 +234,7 @@ def paired_answer(table, arm_a, arm_b):
         "a_only": b,
         "b_only": c,
         "discordant": b + c,
-        "p_exact_mcnemar": round(mcnemar_exact(b, c), 6),
+        "p_exact_mcnemar": mcnemar_exact(b, c),
         "risk_diff_pct": round(100 * mean, 2),
         "risk_diff_ci95_pct": [round(100 * (mean - 1.96 * se), 2),
                                round(100 * (mean + 1.96 * se), 2)],
@@ -341,6 +382,15 @@ def main(argv):
                       a["rubric_cond_mean"], a["rubric_all_mean"], a["rubric_all_median"]))
         print("{:10s} per-fixture answer rate: {}".format("", a["answer_rate_per_fixture"]))
 
+    print("\n=== how each run ended (the five buckets) ===")
+    buckets = ["answer", "no_survivor", "red_team_parse", "merge_failed", "judge_or_harness"]
+    for arm in sorted({r["arm"] for r in rows}):
+        counts = collections.Counter(failure_bucket(r) for r in rows if r["arm"] == arm)
+        print("{:12s} {}".format(arm, {b: counts.get(b, 0) for b in buckets}))
+    grand = collections.Counter(failure_bucket(r) for r in rows)
+    print("{}".format("TOTAL".ljust(12)) + " " + str({b: grand.get(b, 0) for b in buckets}) +
+          "  (sum={})".format(sum(grand.values())))
+
     print("\n=== paired answer availability (exact McNemar) ===")
     comparisons = [("w4-obj", "w2-obj"), ("w4-obj", "w2-noobj"), ("w4-obj", "w4-noobj"),
                    ("w2-obj", "w2-noobj"), ("w4-noobj", "w2-noobj")]
@@ -354,8 +404,49 @@ def main(argv):
               .format(a + " vs " + b, res["n"], res["discordant"], a, res["a_only"],
                       b, res["b_only"], res["risk_diff_pct"],
                       res["risk_diff_ci95_pct"][0], res["risk_diff_ci95_pct"][1],
-                      res["p_exact_mcnemar"]))
-    print("Holm-adjusted:", holm({k: v["p_exact_mcnemar"] for k, v in answer_tests.items()}))
+                      fmt_p(res["p_exact_mcnemar"])))
+    _holm = holm({k: v["p_exact_mcnemar"] for k, v in answer_tests.items()})
+    print("Holm-adjusted:", {k: fmt_p(v) for k, v in _holm.items()})
+
+    print("\n=== paired answer availability: FIXTURE-level exact sign-flip ===")
+    print("    The McNemar above counts 80 repeat-cells per arm. The repeats")
+    print("    of one fixture are not independent, so the fixture is the unit")
+    print("    here: per fixture, the per-arm answer rate is compared, and the")
+    print("    sign of the difference is flipped exactly.")
+
+    def flip_p(diffs):
+        """Two-sided exact sign-flip p on paired differences (no ties)."""
+        n = len(diffs)
+        if n == 0:
+            return 1.0
+        k = sum(1 for d in diffs if d < 0)
+        tail = sum(math.comb(n, i) for i in range(min(k, n - k) + 1))
+        return min(1.0, 2.0 * tail / (2 ** n))
+
+    cells = {}
+    for r in rows:
+        cells.setdefault(r["fixture"], {}).setdefault(r["arm"], []).append(r)
+    arm_names = sorted({r["arm"] for r in rows})
+    for a1 in arm_names:
+        for a2 in arm_names:
+            if a1 >= a2:
+                continue
+            diffs = []
+            for fx in sorted(cells):
+                c = cells[fx]
+                if a1 not in c or a2 not in c:
+                    continue
+                r1 = sum(1 for r in c[a1] if has_answer(r)) / len(c[a1])
+                r2 = sum(1 for r in c[a2] if has_answer(r)) / len(c[a2])
+                if r1 == r2:
+                    continue
+                diffs.append(r1 - r2)
+            if not diffs:
+                continue
+            p = flip_p(diffs)
+            mean_d = sum(diffs) / len(diffs)
+            print("{:22s} clusters={:2d} mean rate diff={:+6.1f}pp sign-flip p={}".format(
+                a1 + " vs " + a2, len(diffs), mean_d * 100, fmt_p(p)))
 
     print("\n=== paired rubric (conditional on both arms having an answer) ===")
     for a, b in comparisons:
@@ -383,6 +474,90 @@ def main(argv):
                       round(sd, 2) if sd is not None else None, round(p, 4),
                       round(mde, 2) if mde else None, verdict))
         print("{:22s} per-fixture means: {}".format("", {f: round(v, 2) for f, v in per_fixture.items()}))
+
+    print("\n=== UTILITY analysis (rubric, but 0 when there is no answer) ===")
+    print("    This is the honest combined metric: it charges a run for the")
+    print("    answers it failed to produce, so no run can look good by")
+    print("    surviving only the easy cells. It is NOT the same as the")
+    print("    conditional comparison above, which conditions on the outcome")
+    print("    (selection on treatment -> biased).")
+    for arm in sorted({r["arm"] for r in rows}):
+        sub = [r for r in rows if r["arm"] == arm]
+        util = [r.get("rubric_total") or 0.0 for r in sub]
+        import statistics as _st
+        print("{:12s} n={:3d} utility mean={:6.2f} median={:5.1f}".format(
+            arm, len(util), _st.mean(util), _st.median(util)))
+
+    def util_pairs(a1, a2):
+        cells = {}
+        for r in rows:
+            cells.setdefault((r["fixture"], r["repeat"]), {})[r["arm"]] = r
+        out = []
+        for key, cell in cells.items():
+            if a1 in cell and a2 in cell:
+                x = cell[a1]; y = cell[a2]
+                out.append(((x.get("rubric_total") or 0.0) - (y.get("rubric_total") or 0.0), key))
+        return out
+
+    UTILITY_PAIRS = [
+        ("w4-obj", "w2-obj"),
+        ("w4-obj", "w2-noobj"),
+        ("w4-obj", "w4-noobj"),
+        ("w2-obj", "w2-noobj"),
+        ("w4-noobj", "w2-noobj"),
+    ]
+    for a1, a2 in UTILITY_PAIRS:
+        pr = util_pairs(a1, a2)
+        if not pr:
+            continue
+        diffs = [d for d, _ in pr]
+        m = sum(diffs) / len(diffs)
+        import statistics as _st
+        sd = _st.stdev(diffs) if len(diffs) > 1 else 0.0
+        # cluster (fixture) bootstrap
+        byfix = {}
+        for d, key in pr:
+            byfix.setdefault(key[0], []).append(d)
+        clusters = [sum(v) / len(v) for v in byfix.values()]
+        boots = []
+        if len(clusters) > 1:
+            import random
+            rng = random.Random(7)
+            for _ in range(4000):
+                samp = [rng.choice(clusters) for _ in clusters]
+                boots.append(sum(samp) / len(samp))
+            boots.sort()
+            lo, hi = boots[int(0.025 * len(boots))], boots[int(0.975 * len(boots)) - 1]
+        else:
+            lo = hi = m
+        print("{:22s} n={:3d} mean diff={:+6.2f} cluster-bootstrap CI95 [{:+.2f}, {:+.2f}]".format(
+            a1 + " vs " + a2, len(diffs), m, lo, hi))
+
+    print("\n=== UTILITY sensitivity: what if the penalty for a missing answer were different? ===")
+    print("    A zero for a missing answer is a POLICY choice, not a fact.")
+    print("    The other policies charge a fraction of the arm's own mean")
+    print("    instead. If the ranking of the arms survives all three,")
+    print("    the conclusion does not hinge on the zero.")
+    import statistics as _st
+    mean_answer = {}
+    for arm in sorted({r["arm"] for r in rows}):
+        scored = [r.get("rubric_total") for r in rows
+                  if r["arm"] == arm and r.get("rubric_total") is not None]
+        mean_answer[arm] = _st.mean(scored) if scored else 0.0
+
+    for label, frac in (("penalty = 0", 0.0), ("penalty = 50% of mean", 0.5), ("penalty = 100% of mean", 1.0)):
+        line = []
+        for arm in sorted({r["arm"] for r in rows}):
+            vals = []
+            for r in rows:
+                if r["arm"] != arm:
+                    continue
+                if r.get("rubric_total") is not None:
+                    vals.append(r["rubric_total"])
+                else:
+                    vals.append(frac * mean_answer[arm])
+            line.append("{}={:6.2f}".format(arm, _st.mean(vals)))
+        print("    {:24s} {}".format(label, "  ".join(line)))
 
     print("\n=== per-fixture rubric (conditional) ===")
     for arm in ARMS:

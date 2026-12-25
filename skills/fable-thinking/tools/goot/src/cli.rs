@@ -251,7 +251,7 @@ impl Default for Options {
             fixture_file: None,
             shortlist: None,
             no_objection: false,
-    merge: false,
+            merge: false,
             removed_shape_flag: false,
             task_type: None,
             threshold: None,
@@ -1645,7 +1645,11 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
 
     // The width of the shortlist the red team sees. Without a flag it is
     // the production width: keep + 2.
-    let keep = if options.keep > 0 { options.keep } else { frozen.keep };
+    let keep = if options.keep > 0 {
+        options.keep
+    } else {
+        frozen.keep
+    };
     let width = options.shortlist.unwrap_or_else(|| keep.max(2) + 2);
     let with_objection = !options.no_objection;
 
@@ -1661,7 +1665,10 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
     ) {
         Ok(outcome) => outcome,
         Err(err) => {
-            eprintln!("goot replay: the model call failed ({}); nothing was produced", err);
+            eprintln!(
+                "goot replay: the model call failed ({}); nothing was produced",
+                err
+            );
             return 1;
         }
     };
@@ -1742,7 +1749,10 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
         );
         for kill in &outcome.kills {
             if kill.reason.is_empty() {
-                println!("  {} — named without a reason, so it survives", kill.branch_id);
+                println!(
+                    "  {} — named without a reason, so it survives",
+                    kill.branch_id
+                );
             } else {
                 println!("  {} — {}", kill.branch_id, kill.reason);
             }
@@ -1758,14 +1768,65 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
         }
     }
 
-    let degraded = outcome.degraded || merge.as_ref().map(|m| m.degraded).unwrap_or(false);
-    if degraded && !options.allow_degraded {
-        eprintln!(
-            "goot replay: degraded — the red team's reply could not be read. Pass --allow-degraded to accept it anyway."
-        );
-        return 3;
+    match replay_failure_kind(outcome.degraded, merge.as_ref()) {
+        ReplayFailure::None => 0,
+        ReplayFailure::RedTeamUnreadable => {
+            if !options.allow_degraded {
+                eprintln!(
+                    "goot replay: degraded — the red team's reply could not be read. Pass --allow-degraded to accept it anyway."
+                );
+                return 3;
+            }
+            0
+        }
+        ReplayFailure::MergeFailed => {
+            if !options.allow_degraded {
+                eprintln!(
+                    "goot replay: degraded — the merge could not be read. Pass --allow-degraded to accept it anyway."
+                );
+                return 3;
+            }
+            0
+        }
+        ReplayFailure::NothingSurvived => {
+            if !options.allow_degraded {
+                eprintln!(
+                    "goot replay: no answer — the red team killed every branch, so there was nothing to merge. Pass --allow-degraded to accept it anyway."
+                );
+                return 3;
+            }
+            0
+        }
     }
-    0
+}
+
+/// Why a replay ended without a usable answer.
+///
+/// Three different things can end one, and they must not be reported under
+/// one message: the red team's reply could not be read (a transport
+/// failure), the merge itself failed (also a transport failure), or the
+/// red team killed every branch (an OUTCOME of the run — its reply was
+/// read perfectly well, it simply rejected everything).
+#[derive(Debug, PartialEq, Eq)]
+enum ReplayFailure {
+    None,
+    RedTeamUnreadable,
+    MergeFailed,
+    NothingSurvived,
+}
+
+fn replay_failure_kind(
+    red_team_degraded: bool,
+    merge: Option<&engine::MergeOutcome>,
+) -> ReplayFailure {
+    if red_team_degraded {
+        return ReplayFailure::RedTeamUnreadable;
+    }
+    match merge {
+        Some(m) if m.degraded && !m.empty => ReplayFailure::MergeFailed,
+        Some(m) if m.empty => ReplayFailure::NothingSurvived,
+        _ => ReplayFailure::None,
+    }
 }
 
 /// The JSON a replay prints.
@@ -1783,10 +1844,7 @@ fn replay_json(
                 Json::obj(vec![
                     ("id", Json::string(&kill.branch_id)),
                     ("reason", Json::string(&kill.reason)),
-                    (
-                        "killed",
-                        Json::Bool(!kill.reason.is_empty()),
-                    ),
+                    ("killed", Json::Bool(!kill.reason.is_empty())),
                 ])
             })
             .collect(),
@@ -1794,7 +1852,10 @@ fn replay_json(
 
     Json::obj(vec![
         ("version", Json::string(crate::VERSION)),
-        ("fixture_version", Json::num(fixture::FIXTURE_VERSION as f64)),
+        (
+            "fixture_version",
+            Json::num(fixture::FIXTURE_VERSION as f64),
+        ),
         ("goal", Json::string(&frozen.goal)),
         ("ask", Json::string(&frozen.ask)),
         ("keep", Json::num(frozen.keep as f64)),
@@ -2694,4 +2755,72 @@ fn write_artifacts(pipeline: &Pipeline, dir: &str) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod replay_failure_tests {
+    use super::{replay_failure_kind, ReplayFailure};
+    use crate::engine::MergeOutcome;
+
+    fn merge(degraded: bool, empty: bool) -> MergeOutcome {
+        MergeOutcome {
+            answer: String::new(),
+            merged_ids: Vec::new(),
+            caveats: Vec::new(),
+            red_team: String::new(),
+            prompt: String::new(),
+            response: String::new(),
+            degraded,
+            empty,
+            trace: Vec::new(),
+            prompt_tokens: 0,
+            completion_tokens: 0,
+        }
+    }
+
+    #[test]
+    fn a_clean_replay_has_no_failure() {
+        assert_eq!(
+            replay_failure_kind(false, Some(&merge(false, false))),
+            ReplayFailure::None
+        );
+        assert_eq!(replay_failure_kind(false, None), ReplayFailure::None);
+    }
+
+    #[test]
+    fn an_unreadable_red_team_reply_is_its_own_failure() {
+        assert_eq!(
+            replay_failure_kind(true, Some(&merge(false, false))),
+            ReplayFailure::RedTeamUnreadable
+        );
+        // The red team's failure wins even when the merge also failed: it
+        // is the earlier one, and the run never got as far as a merge.
+        assert_eq!(
+            replay_failure_kind(true, Some(&merge(true, false))),
+            ReplayFailure::RedTeamUnreadable
+        );
+    }
+
+    #[test]
+    fn a_failed_merge_is_its_own_failure() {
+        assert_eq!(
+            replay_failure_kind(false, Some(&merge(true, false))),
+            ReplayFailure::MergeFailed
+        );
+    }
+
+    #[test]
+    fn a_replay_that_killed_every_branch_is_not_a_transport_failure() {
+        // The red team replied perfectly well and rejected everything.
+        // That is an outcome of the run, not a broken pipe, and it must
+        // not be reported as one.
+        assert_eq!(
+            replay_failure_kind(false, Some(&merge(true, true))),
+            ReplayFailure::NothingSurvived
+        );
+        assert_eq!(
+            replay_failure_kind(false, Some(&merge(false, true))),
+            ReplayFailure::NothingSurvived
+        );
+    }
 }

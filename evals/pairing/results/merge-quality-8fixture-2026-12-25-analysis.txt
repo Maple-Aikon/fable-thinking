@@ -1,0 +1,92 @@
+raw rows: 320   usable (no harness error): 320
+fixtures: 8   (fixture, repeat) cells: 80
+
+=== answer availability per arm (no-answer counts as an outcome) ===
+w2-noobj   n= 80 fixtures= 8  answer 80/80 = 100.0%  Wilson95 [95.4, 100.0]
+           rubric conditional n= 80 median=48.5 mean=48.73 | all-runs mean=48.73 median=48.5
+           per-fixture answer rate: {'0': 1.0, '1': 1.0, '2': 1.0, '3': 1.0, '4': 1.0, '5': 1.0, '6': 1.0, '7': 1.0}
+w2-obj     n= 80 fixtures= 8  answer 80/80 = 100.0%  Wilson95 [95.4, 100.0]
+           rubric conditional n= 80 median=48.0 mean=49.51 | all-runs mean=49.51 median=48.0
+           per-fixture answer rate: {'0': 1.0, '1': 1.0, '2': 1.0, '3': 1.0, '4': 1.0, '5': 1.0, '6': 1.0, '7': 1.0}
+w4-noobj   n= 80 fixtures= 8  answer 60/80 =  75.0%  Wilson95 [64.5, 83.2]
+           rubric conditional n= 60 median=49.0 mean=48.97 | all-runs mean=36.73 median=47.0
+           per-fixture answer rate: {'0': 1.0, '1': 1.0, '2': 0.4, '3': 0.4, '4': 0.7, '5': 0.7, '6': 1.0, '7': 0.8}
+w4-obj     n= 80 fixtures= 8  answer 27/80 =  33.8%  Wilson95 [24.3, 44.6]
+           rubric conditional n= 27 median=49.0 mean=48.48 | all-runs mean=16.36 median=0.0
+           per-fixture answer rate: {'0': 1.0, '1': 0.2, '2': 0.2, '3': 0.0, '4': 0.1, '5': 0.3, '6': 0.9, '7': 0.0}
+
+=== how each run ended (the five buckets) ===
+w2-noobj     {'answer': 80, 'no_survivor': 0, 'red_team_parse': 0, 'merge_failed': 0, 'judge_or_harness': 0}
+w2-obj       {'answer': 80, 'no_survivor': 0, 'red_team_parse': 0, 'merge_failed': 0, 'judge_or_harness': 0}
+w4-noobj     {'answer': 60, 'no_survivor': 20, 'red_team_parse': 0, 'merge_failed': 0, 'judge_or_harness': 0}
+w4-obj       {'answer': 27, 'no_survivor': 53, 'red_team_parse': 0, 'merge_failed': 0, 'judge_or_harness': 0}
+TOTAL        {'answer': 247, 'no_survivor': 73, 'red_team_parse': 0, 'merge_failed': 0, 'judge_or_harness': 0}  (sum=320)
+
+=== paired answer availability (exact McNemar) ===
+w4-obj vs w2-obj       n= 80 discordant=53 (w4-obj only=0, w2-obj only=53) RD=-66.2pp CI95 [-76.7, -55.8] p=<1e-6
+w4-obj vs w2-noobj     n= 80 discordant=53 (w4-obj only=0, w2-noobj only=53) RD=-66.2pp CI95 [-76.7, -55.8] p=<1e-6
+w4-obj vs w4-noobj     n= 80 discordant=39 (w4-obj only=3, w4-noobj only=36) RD=-41.2pp CI95 [-53.7, -28.8] p=<1e-6
+w2-obj vs w2-noobj     n= 80 discordant= 0 (w2-obj only=0, w2-noobj only=0) RD=+0.0pp CI95 [+0.0, +0.0] p=1.000000
+w4-noobj vs w2-noobj   n= 80 discordant=20 (w4-noobj only=0, w2-noobj only=20) RD=-25.0pp CI95 [-34.5, -15.4] p=0.000002
+Holm-adjusted: {'w4-obj vs w2-obj': '<1e-6', 'w4-obj vs w2-noobj': '<1e-6', 'w4-obj vs w4-noobj': '<1e-6', 'w4-noobj vs w2-noobj': '0.000004', 'w2-obj vs w2-noobj': '1.000000'}
+
+=== paired answer availability: FIXTURE-level exact sign-flip ===
+    The McNemar above counts 80 repeat-cells per arm. The repeats
+    of one fixture are not independent, so the fixture is the unit
+    here: per fixture, the per-arm answer rate is compared, and the
+    sign of the difference is flipped exactly.
+w2-noobj vs w4-noobj   clusters= 5 mean rate diff= +40.0pp sign-flip p=0.062500
+w2-noobj vs w4-obj     clusters= 7 mean rate diff= +75.7pp sign-flip p=0.015625
+w2-obj vs w4-noobj     clusters= 5 mean rate diff= +40.0pp sign-flip p=0.062500
+w2-obj vs w4-obj       clusters= 7 mean rate diff= +75.7pp sign-flip p=0.015625
+w4-noobj vs w4-obj     clusters= 7 mean rate diff= +47.1pp sign-flip p=0.015625
+
+=== paired rubric (conditional on both arms having an answer) ===
+w4-obj vs w2-obj       n= 27 mean diff=-1.96 median=+0.00 sign p=1.0 | cluster-bootstrap CI [-4.182, -1.132] | MDE±2.9
+w4-obj vs w2-noobj     n= 27 mean diff=-1.70 median=+0.00 sign p=1.0 | cluster-bootstrap CI [-7.091, 1.3] | MDE±3.36
+w4-obj vs w4-noobj     n= 24 mean diff=-2.83 median=-2.50 sign p=0.286279 | cluster-bootstrap CI [-9.375, -1.525] | MDE±3.28
+w2-obj vs w2-noobj     n= 80 mean diff=+0.79 median=+0.00 sign p=0.550413 | cluster-bootstrap CI [-0.875, 2.375] | MDE±1.98
+w4-noobj vs w2-noobj   n= 60 mean diff=+0.02 median=-0.50 sign p=0.410103 | cluster-bootstrap CI [-1.865, 2.123] | MDE±2.08
+
+=== fixture-level (cluster) test: exact sign-flip + MDE at 80% power ===
+w4-obj vs w2-obj       clusters=6 mean=-3.29 sd=3.91 sign-flip p=0.0625 | MDE80 +/-4.47 inconclusive
+                       per-fixture means: {0: -1.3, 1: 0, 2: -6.0, 4: -10, 5: -0.67, 6: -1.78}
+w4-obj vs w2-noobj     clusters=6 mean=-4.77 sd=8.36 sign-flip p=0.2188 | MDE80 +/-9.56 inconclusive
+                       per-fixture means: {0: -0.7, 1: -15.0, 2: -6.5, 4: -13.0, 5: 7.0, 6: -0.44}
+w4-obj vs w4-noobj     clusters=5 mean=-6.37 sd=6.61 sign-flip p=0.0625 | MDE80 +/-8.28 inconclusive
+                       per-fixture means: {0: -1.3, 1: -3.5, 4: -17, 5: -8.5, 6: -1.56}
+w2-obj vs w2-noobj     clusters=8 mean=+0.79 sd=2.57 sign-flip p=0.4062 | MDE80 +/-2.54 inconclusive
+                       per-fixture means: {0: 0.6, 1: -2.8, 2: 3.8, 3: -0.3, 4: -2.4, 5: 4.1, 6: 1.2, 7: 2.1}
+w4-noobj vs w2-noobj   clusters=8 mean=-0.05 sd=3.13 sign-flip p=0.9688 | MDE80 +/-3.1 inconclusive
+                       per-fixture means: {0: 0.6, 1: -0.1, 2: 0.75, 3: -2.5, 4: -1.57, 5: 6.29, 6: 0.5, 7: -4.38}
+
+=== UTILITY analysis (rubric, but 0 when there is no answer) ===
+    This is the honest combined metric: it charges a run for the
+    answers it failed to produce, so no run can look good by
+    surviving only the easy cells. It is NOT the same as the
+    conditional comparison above, which conditions on the outcome
+    (selection on treatment -> biased).
+w2-noobj     n= 80 utility mean= 48.73 median= 48.5
+w2-obj       n= 80 utility mean= 49.51 median= 48.0
+w4-noobj     n= 80 utility mean= 36.73 median= 47.0
+w4-obj       n= 80 utility mean= 16.36 median=  0.0
+w4-obj vs w2-obj       n= 80 mean diff=-33.15 cluster-bootstrap CI95 [-44.91, -19.64]
+w4-obj vs w2-noobj     n= 80 mean diff=-32.36 cluster-bootstrap CI95 [-44.12, -18.50]
+w4-obj vs w4-noobj     n= 80 mean diff=-20.36 cluster-bootstrap CI95 [-29.66, -11.15]
+w2-obj vs w2-noobj     n= 80 mean diff= +0.79 cluster-bootstrap CI95 [-0.85, +2.46]
+w4-noobj vs w2-noobj   n= 80 mean diff=-12.00 cluster-bootstrap CI95 [-20.90, -4.08]
+
+=== UTILITY sensitivity: what if the penalty for a missing answer were different? ===
+    A zero for a missing answer is a POLICY choice, not a fact.
+    The other policies charge a fraction of the arm's own mean
+    instead. If the ranking of the arms survives all three,
+    the conclusion does not hinge on the zero.
+    penalty = 0              w2-noobj= 48.73  w2-obj= 49.51  w4-noobj= 36.73  w4-obj= 16.36
+    penalty = 50% of mean    w2-noobj= 48.73  w2-obj= 49.51  w4-noobj= 42.85  w4-obj= 32.42
+    penalty = 100% of mean   w2-noobj= 48.73  w2-obj= 49.51  w4-noobj= 48.97  w4-obj= 48.48
+
+=== per-fixture rubric (conditional) ===
+w2-noobj   [(0, 57.0), (1, 46.1), (2, 48.4), (3, 52.7), (4, 48.7), (5, 41.2), (6, 45.3), (7, 50.4)]
+w2-obj     [(0, 57.6), (1, 43.3), (2, 52.2), (3, 52.4), (4, 46.3), (5, 45.3), (6, 46.5), (7, 52.5)]
+w4-noobj   [(0, 57.6), (1, 46), (2, 46.5), (3, 52.0), (4, 48.7), (5, 46.9), (6, 45.8), (7, 47.6)]
+w4-obj     [(0, 56.3), (1, 40), (2, 50.0), (4, 36), (5, 43.3), (6, 44.4)]
