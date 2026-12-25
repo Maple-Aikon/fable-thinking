@@ -1,0 +1,168 @@
+{
+ "arms": {
+  "w2-noobj": {
+   "n": 38,
+   "runs_with_a_kill": 18,
+   "pct_with_a_kill": 47.4,
+   "wilson95_pct": [
+    32.5,
+    62.7
+   ],
+   "kills_total": 23,
+   "kills_per_run": 0.61,
+   "runs_with_kept_empty": 0,
+   "runs_degraded": 1
+  },
+  "w2-obj": {
+   "n": 40,
+   "runs_with_a_kill": 23,
+   "pct_with_a_kill": 57.5,
+   "wilson95_pct": [
+    42.2,
+    71.5
+   ],
+   "kills_total": 26,
+   "kills_per_run": 0.65,
+   "runs_with_kept_empty": 0,
+   "runs_degraded": 0
+  },
+  "w4-noobj": {
+   "n": 35,
+   "runs_with_a_kill": 31,
+   "pct_with_a_kill": 88.6,
+   "wilson95_pct": [
+    74.0,
+    95.5
+   ],
+   "kills_total": 56,
+   "kills_per_run": 1.6,
+   "runs_with_kept_empty": 0,
+   "runs_degraded": 0
+  },
+  "w4-obj": {
+   "n": 40,
+   "runs_with_a_kill": 38,
+   "pct_with_a_kill": 95.0,
+   "wilson95_pct": [
+    83.5,
+    98.6
+   ],
+   "kills_total": 73,
+   "kills_per_run": 1.82,
+   "runs_with_kept_empty": 3,
+   "runs_degraded": 1
+  }
+ },
+ "comparisons": [
+  {
+   "arms": [
+    "w2-noobj",
+    "w4-noobj"
+   ],
+   "outcome": "has_kill",
+   "paired_n": 34,
+   "a_kill_b_not": 2,
+   "a_not_b_kill": 14,
+   "mcnemar_exact_p": 0.0042
+  },
+  {
+   "arms": [
+    "w2-obj",
+    "w4-obj"
+   ],
+   "outcome": "has_kill",
+   "paired_n": 40,
+   "a_kill_b_not": 0,
+   "a_not_b_kill": 15,
+   "mcnemar_exact_p": 0.0001
+  },
+  {
+   "arms": [
+    "w2-noobj",
+    "w2-obj"
+   ],
+   "outcome": "has_kill",
+   "paired_n": 38,
+   "a_kill_b_not": 7,
+   "a_not_b_kill": 10,
+   "mcnemar_exact_p": 0.6291
+  },
+  {
+   "arms": [
+    "w4-noobj",
+    "w4-obj"
+   ],
+   "outcome": "has_kill",
+   "paired_n": 35,
+   "a_kill_b_not": 1,
+   "a_not_b_kill": 3,
+   "mcnemar_exact_p": 0.625
+  }
+ ],
+ "comparisons_kept_empty": [
+  {
+   "arms": [
+    "w2-noobj",
+    "w4-noobj"
+   ],
+   "outcome": "kept_empty",
+   "paired_n": 34,
+   "a_kill_b_not": 0,
+   "a_not_b_kill": 0,
+   "mcnemar_exact_p": 1.0
+  },
+  {
+   "arms": [
+    "w2-obj",
+    "w4-obj"
+   ],
+   "outcome": "kept_empty",
+   "paired_n": 40,
+   "a_kill_b_not": 0,
+   "a_not_b_kill": 3,
+   "mcnemar_exact_p": 0.25
+  },
+  {
+   "arms": [
+    "w2-noobj",
+    "w2-obj"
+   ],
+   "outcome": "kept_empty",
+   "paired_n": 38,
+   "a_kill_b_not": 0,
+   "a_not_b_kill": 0,
+   "mcnemar_exact_p": 1.0
+  },
+  {
+   "arms": [
+    "w4-noobj",
+    "w4-obj"
+   ],
+   "outcome": "kept_empty",
+   "paired_n": 35,
+   "a_kill_b_not": 0,
+   "a_not_b_kill": 3,
+   "mcnemar_exact_p": 0.25
+  }
+ ],
+ "pooled_width": {
+  "wide": {
+   "n": 75,
+   "with_kill": 69
+  },
+  "narrow": {
+   "n": 78,
+   "with_kill": 41
+  }
+ },
+ "pooled_objection": {
+  "with_objection": {
+   "n": 80,
+   "with_kill": 61
+  },
+  "without": {
+   "n": 73,
+   "with_kill": 49
+  }
+ }
+}
