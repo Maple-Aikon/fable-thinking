@@ -96,7 +96,8 @@ fn read_request_body(stream: &mut TcpStream) -> (String, String) {
         let _ = stream.flush();
     }
 
-    let head_text = String::from_utf8_lossy(&raw[..find_head_end(&raw).unwrap_or(raw.len())]).to_string();
+    let head_text =
+        String::from_utf8_lossy(&raw[..find_head_end(&raw).unwrap_or(raw.len())]).to_string();
     let header_end = find_head_end(&raw).unwrap_or(raw.len());
     let mut body = raw[header_end..].to_vec();
     let want = content_length.unwrap_or(0);
@@ -164,6 +165,27 @@ fn fixture_json() -> String {
     .to_string()
 }
 
+/// Spawn the copied binary and collect its output.
+///
+/// A file that was just written can still be "text file busy" for a moment:
+/// the kernel retires the write reference a little after the copy's file
+/// descriptor is closed, so an exec that follows immediately can be
+/// refused. That race has nothing to do with what is tested here, so the
+/// spawn is retried briefly instead of failing the whole suite.
+fn spawn_and_wait(bin: &PathBuf, args: &[String]) -> std::process::Output {
+    let mut last_err = None;
+    for attempt in 0..20 {
+        match std::process::Command::new(bin).args(args).output() {
+            Ok(output) => return output,
+            Err(err) => {
+                last_err = Some(err);
+                std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+            }
+        }
+    }
+    panic!("spawn goot: {:?}", last_err);
+}
+
 /// Run the binary against a config that points at `base_url`.
 ///
 /// The binary is copied into the temp directory first: the tool looks for
@@ -202,10 +224,7 @@ fn run_replay(dir: &PathBuf, base_url: &str, extra: &[&str]) -> (i32, String, St
         args.push(item.to_string());
     }
 
-    let output = std::process::Command::new(&bin)
-        .args(&args)
-        .output()
-        .expect("spawn goot");
+    let output = spawn_and_wait(&bin, &args);
     (
         output.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output.stdout).to_string(),
