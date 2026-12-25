@@ -1,6 +1,6 @@
 ---
 name: fable-thinking
-description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and the goot binary (built from `tools/goot/` with one script — no prebuilt artifact ships) add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space. The binary also scores a batch of candidate thoughts offline (goot score-thoughts, no LLM call) under per-task weights, and iterating until the answer is valid stays with the agent — the binary merges and repairs; it can check a written constraint mechanically (`goot validate`) but it does not run the fix-and-retry loop by itself.
+description: Reasoning protocol distilled from Claude Fable 5.1. Makes any model reason like Fable — evidence-grounded claims, multi-hypothesis diagnosis, concrete simulation, adversarial self-review, calibrated outcome-first delivery. Its never-skipped Floor check catches simple-looking trick questions models answer confidently wrong, and its Constraint Loop mechanically verifies hard output constraints (banned letters, exact counts, strict formats) that models otherwise rubber-stamp. Use for debugging, review, analysis, decisions, constrained writing, or any task where being right matters more than being fast. Domain playbooks apply it to long-horizon agentic work, sub-agent and runtime orchestration, coding and engineering standards, debugging to root cause, solution exploration, research, security, document vision, UI/UX, motion, engineering prose, skill use, token economy, and first-principles, sequential, and creative thinking, so smaller models reach Fable-grade output at a smaller token budget. Its Graph-of-Operations playbook and the goot binary (built from `tools/goot/` with one script — no prebuilt artifact ships) add mechanical fan-out, adversarial branch judging, pruning and merge, so a single fluent answer is never mistaken for a searched option space. The binary also scores a batch of candidate thoughts offline (goot score-thoughts, no LLM call) under per-task weights, and re-runs the red team on a frozen run (goot replay) so a configuration of the red team can be compared without regenerating the branches it attacks, and iterating until the answer is valid stays with the agent — the binary merges and repairs; it can check a written constraint mechanically (`goot validate`) but it does not run the fix-and-retry loop by itself.
 user-invocable: true
 when_to_use: "Invoke when a task needs careful reasoning rather than a routine answer — diagnosis, review, root-cause analysis, architecture or strategy decisions, contested claims, high-stakes writing, or output that must satisfy a mechanically checkable constraint (letter bans, word counts, acrostics, strict formats). Also worth applying to simple-looking questions: the Floor check costs three sentences and catches confident template answers. Load the matching domain playbook for long agentic runs, non-trivial code changes, debugging and root-cause investigation, choosing between approaches, system or module design, research syntheses, security-sensitive code, documents with figures or tables, user-facing surfaces, animation or motion graphics, engineering prose (commits, PRs, reviews, docs, prompts), work split across sub-agents or agent runtimes, or finding and invoking a skill."
 category: utilities
@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.13.0"
+  version: "1.14.0"
 ---
 
 # Fable Thinking
@@ -457,6 +457,7 @@ goot score --candidate a.md --candidate b.md --goal "<end-state>"   # judge your
 goot rank --scores scores.json --keep 2                             # prune, no model needed
 goot floor --ask "<the request>" --answer draft.md --strict          # no model needed
 goot shape --from out/run.json                                       # what shape was that run?
+goot replay --fixture run.json --shortlist 2                         # red team again, frozen branches
 ```
 
 **Two shapes of search — pick one deliberately.** `solve` is a star: N
@@ -544,6 +545,54 @@ heaviest dimension, and a file that mixes the 0-5 and the 0-100 scale is an
 error too. When the outside judge ties two branches, the order in the file
 decides who survives: break the tie on purpose, not by accident. Full
 contract: `references/graph-operations.md`.
+
+**Re-run the red team on a run that already happened (`goot replay`).** A
+fresh `solve` regenerates the branches AND the scores, so two runs of it differ
+in more than the thing you were comparing. `goot replay` removes that: it
+reads a frozen run (a fixture, or a `pipeline.json`) and runs **only the red
+team** on it — the branches and the scores are read, not made. Two replays of
+the same fixture differ only in the red team's prompt, which is what makes a
+comparison between two configurations of the red team actually a comparison.
+
+```bash
+goot replay --fixture run.json --shortlist 2                    # red team only
+goot replay --fixture run.json --shortlist 4 --merge            # + merge the survivors
+goot replay --fixture run.json --shortlist 4 --no-objection     # without the judge's objection
+```
+
+| | |
+|---|---|
+| **in** | a frozen run: the branches, their scores, the judge's objection, the weakest link — all read, none regenerated |
+| **out** | the attack report: which branches the red team killed and **why** (`kills:[{id,reason}]`), what survived, the objection it raised |
+| **with `--merge`** | the merged answer of the survivors, plus the Floor leftovers of that merged text |
+
+`--shortlist` is how many branches the red team sees, `--keep` is how many
+survive pruning, and `--no-objection` replays without the judge's objection in
+the prompt — the same three dials the pipeline has, so a replay compares
+configurations rather than inventing new ones.
+
+**A replay that ends without an answer says which of three things happened.**
+Exit `3` is not one condition, and the message on stderr names which:
+
+| what happened | the message | what it means |
+|---|---|---|
+| the red team's reply could not be read | *the red team's reply could not be read* | a transport failure — the run is broken, not negative |
+| the merge could not be read | *the merge could not be read* | a transport failure, later in the run |
+| the red team killed every branch | *the red team killed every branch, so there was nothing to merge* | **an outcome of the run** — the red team replied perfectly well and rejected everything |
+
+The third one is not an error and not a degraded result: it is the red team
+working. Do not read it as a broken pipe, and do not count it as a failure of
+the tool — count it as the red team's verdict. `--allow-degraded` accepts any
+of the three as exit `0`, but the honest use of it is the third: a run where
+nothing survived is a legitimate answer to "can this conclusion survive
+attack?", and it should be reported as such rather than hidden.
+
+**A replay never regenerates the branches, so it never re-scores them either.**
+The scores it reads are the scores the original run produced. If you want the
+merged answer judged, judge it separately and hand the judgement over as a
+judge file — `goot merge` scores what it merges with the same judge it always
+used, which would give the merged answer a fresh score from a judge that has
+already seen the branches.
 
 Report what the tool reported: a `HEURISTIC` score is not a judgement, a
 degraded run is weaker evidence, and the score table's weakest link belongs in
@@ -662,7 +711,7 @@ is the deliverable type, not a word in the ask.
 | `references/engineering-standards.md` | Writing or reviewing non-trivial code; any module, service, schema, API, or infrastructure design; design reviews: principles, code standards, system design standards, review checklist. |
 | `references/debugging-root-cause.md` | Any failure, flaky behavior, regression, incident, or recurring bug: reproduce, differential diagnosis, causal chain to the root, fix at the cause's altitude, prove both ways, prevent recurrence. |
 | `references/solution-exploration.md` | Before committing to an approach: criteria first, a real option set, cheapest kill-tests, timeboxed spikes, simplest sufficient choice, legible decision record. |
-| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the `goot` binary (built from `tools/goot/`) that performs the graph mechanically. |
+| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the `goot` binary (built from `tools/goot/`) that performs the graph mechanically, including `goot replay` (re-run the red team on a frozen run) and what its three exit-3 causes mean. |
 | `references/tree-of-thoughts.md` | Before any multi-path reasoning run: the BFS loop and its per-task parameters, the GoO mode, the three task types, the offline deterministic scorer (`goot score-thoughts` — scores a batch of thoughts with no LLM call), and the sanity check that a graph is worth its overhead. |
 | `references/routing.md` | When choosing between a beam of candidates and a graph that merges and repairs — the five keyword groups, the test cases, and the words that must NOT trigger a graph. |
 | `references/got-primitives.md` | Before writing or running a GoO graph: the nine operations, what each one costs, and three worked examples that between them cover all nine. |

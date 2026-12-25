@@ -234,6 +234,68 @@ attack report, floor report, trace, token usage); `--out DIR` writes
 - The floor report's `missing` list names request details the final answer
   ignored. Each one is either a trap or a constraint you dropped.
 
+## Re-running the red team on a frozen run (`goot replay`)
+
+A second `solve` regenerates the branches **and** the scores, so two runs of
+it differ in more than the thing you were comparing: the branches are new,
+the scores are new, the judge's objection is new. When the question is
+"does this configuration of the red team kill more, or kill better", that
+noise is most of the signal. `goot replay` removes it: it reads a frozen run
+and runs **only the red team** on it.
+
+```bash
+# the red team only, on a frozen run
+goot replay --fixture run.json --shortlist 2
+
+# the red team plus the merge of whatever survives
+goot replay --fixture run.json --shortlist 4 --merge
+
+# the same red team without the judge's objection in its prompt
+goot replay --fixture run.json --shortlist 4 --no-objection
+```
+
+**What it reads.** The fixture (or a `pipeline.json`) carries the branches,
+their scores, the judge's objection and the weakest link. `replay` reads all
+of it and regenerates none of it. What it makes is the attack: which branches
+the red team kills, **with the reason it gave**, what survives, and the
+objection it raises.
+
+**What it makes that `solve` does not.** `--merge` also merges the surviving
+branches, exactly as the pipeline merges them, and reports the merged answer
+plus the Floor leftovers of that merged text. A replay therefore measures the
+whole tail of the pipeline — attack, prune, merge, check — against one frozen
+head.
+
+**The three dials are the pipeline's own.** `--shortlist` is how many
+branches the red team sees, `--keep` is how many survive pruning,
+`--no-objection` drops the judge's objection from the prompt. A replay
+compares *configurations of the red team*, not new runs.
+
+**Exit `3` names which of three things happened** — the message on stderr is
+the whole diagnosis:
+
+| message | what it is |
+|---|---|
+| *the red team's reply could not be read* | a transport failure: the run is broken |
+| *the merge could not be read* | a transport failure, later in the run |
+| *the red team killed every branch, so there was nothing to merge* | **the red team's verdict**: it replied, and rejected everything |
+
+The third is not an error and not a degraded result — it is the attack
+working, and it belongs in the report as a finding ("this conclusion did not
+survive"), not in a failure count. `--allow-degraded` turns any of the three
+into exit `0`; the honest use of it is the third.
+
+**A replay never re-scores.** The scores it reads are the original run's. If
+you want the merged answer judged, judge it yourself and hand the judgement
+over as a judge file — `goot merge` would score what it merges with the
+judge it always used, which gives the merged answer a fresh score from a
+judge that has already seen the branches it is judging.
+
+**Reading a replay against another replay.** Compare the *kills* first, then
+the *survivors*: a red team that kills more is not automatically better if it
+also leaves nothing to merge. The two move together, and a run that kills
+every branch has produced a verdict, not a better answer.
+
 **Cost.** `solve` with 5 branches and 2 kept makes about 12 model calls
 (5 generate, 5 judge — run in parallel —, 1 attack, 1 merge). The branch
 bodies stay inside the binary, so only the answer, the table and the trace
