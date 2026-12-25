@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.14.0"
+  version: "1.15.0"
 ---
 
 # Fable Thinking
@@ -570,6 +570,18 @@ goot replay --fixture run.json --shortlist 4 --no-objection     # without the ju
 survive pruning, and `--no-objection` replays without the judge's objection in
 the prompt — the same three dials the pipeline has, so a replay compares
 configurations rather than inventing new ones.
+
+**A shortlist narrower than `keep + 2` changes what the answer is made of.**
+`prune()` walks the whole score list, so a narrow shortlist cannot make the
+replay end without an answer — it changes which branch fills the gap. With the
+shortlist at exactly `keep`, the red team only sees the branches that were
+going to be merged anyway, and a kill promotes a branch **nobody examined**;
+`keep + 2` is there so a kill promotes an **examined** branch instead. So
+`--shortlist 2` is a legitimate thing to try and a legitimate thing to
+compare, but read it as *what gets merged changes*, not as *the answer gets
+safer*: on a four-branch run with `keep 2`, a width-2 shortlist put a
+never-examined branch into the merge in 57.5% of runs (80 of 160 merged
+branches), against 0% at width 4.
 
 **A replay that ends without an answer says which of three things happened.**
 Exit `3` is not one condition, and the message on stderr names which:

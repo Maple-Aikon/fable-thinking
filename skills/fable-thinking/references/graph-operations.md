@@ -271,6 +271,18 @@ branches the red team sees, `--keep` is how many survive pruning,
 `--no-objection` drops the judge's objection from the prompt. A replay
 compares *configurations of the red team*, not new runs.
 
+**A narrow shortlist changes the material, not the outcome.** Because
+`prune()` walks the whole score list, a shortlist narrower than `keep + 2`
+cannot end the replay without an answer; it changes which branch fills the
+gap. At a shortlist of exactly `keep`, the red team sees only the branches
+that were going to be merged anyway, so a kill promotes a branch nobody
+examined — the reason the pipeline keeps `keep + 2` in front of the red team
+is to make a kill promote an examined branch instead. Measured on a
+four-branch run with `keep 2`: at width 2, 80 of 160 merged branches (57.5%
+of runs) had never been through the red team; at width 4, none had. So a
+narrower shortlist trades protection for material nobody checked, and the
+two are not the same kind of thing.
+
 **Exit `3` names which of three things happened** — the message on stderr is
 the whole diagnosis:
 
