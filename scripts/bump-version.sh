@@ -7,8 +7,13 @@
 # manifest, the marketplace (twice) and the landing page. Bumping one of
 # them by hand is how the CI job "versions and metadata" went red twice —
 # the check exists precisely to catch a half-landed bump, but a bump that
-# fails in CI is a bump that has to be undone by hand. This does it in
-# one step and then proves it with scripts/check-versions.sh.
+# fails in CI is a bump that has to be undone by hand.
+#
+# The bump is ATOMIC: every target is read and validated and the new text
+# is computed in memory first, and only then is anything written. A tree
+# whose versions already disagree therefore leaves the working tree
+# untouched, instead of half-landed the way a bump written file by file
+# would.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,54 +28,91 @@ if ! printf '%s' "$NEW" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   exit 2
 fi
 
-OLD=$(sed -n 's/^  version: "\(.*\)"$/\1/p' "$ROOT/skills/fable-thinking/SKILL.md" | head -1)
-if [ -z "$OLD" ]; then
-  echo "could not read the current version out of the skill frontmatter" >&2
-  exit 1
-fi
-if [ "$OLD" = "$NEW" ]; then
-  echo "already at $NEW"
-  exit 0
-fi
+python3 - "$ROOT" "$NEW" <<'PY'
+import os, re, sys
 
-python3 - "$ROOT" "$OLD" "$NEW" <<'PY'
-import re, sys
-root, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
+root, new = sys.argv[1], sys.argv[2]
 
-def sub_file(path, pattern, repl, required=True):
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    out, n = re.subn(pattern, repl, text, flags=re.M)
-    if required and n == 0:
-        raise SystemExit("nothing to change in {}".format(path))
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(out)
-    return n
+# (path, regex that finds a version, what it is)
+TARGETS = [
+    (os.path.join(root, "skills/fable-thinking/SKILL.md"),
+     r'^  version: "([^"]*)"$', "skill frontmatter"),
+    (os.path.join(root, ".claude-plugin/plugin.json"),
+     r'"version": "([^"]*)"', "plugin manifest"),
+    (os.path.join(root, ".claude-plugin/marketplace.json"),
+     r'"version": "([^"]*)"', "marketplace entry"),
+    (os.path.join(root, "web/index.html"),
+     r'\bv([0-9]+\.[0-9]+\.[0-9]+)\b', "landing page"),
+]
 
-sub_file(
-    root + "/skills/fable-thinking/SKILL.md",
-    r'^  version: "{}"$'.format(re.escape(old)),
-    '  version: "{}"'.format(new),
-)
-sub_file(
-    root + "/.claude-plugin/plugin.json",
-    r'"version": "{}"'.format(re.escape(old)),
-    '"version": "{}"'.format(new),
-)
-sub_file(
-    root + "/.claude-plugin/marketplace.json",
-    r'"version": "{}"'.format(re.escape(old)),
-    '"version": "{}"'.format(new),
-)
-sub_file(
-    root + "/web/index.html",
-    r'v{}\b'.format(re.escape(old)),
-    'v{}'.format(new),
-)
+# --- phase 1: read every target, decide what the current version is ------
+plan = []
+reported = set()
+for path, pattern, what in TARGETS:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise SystemExit("cannot read the {}: {}".format(what, exc))
+    found = re.findall(pattern, text, flags=re.M)
+    if not found:
+        raise SystemExit(
+            "the {} carries no version at all - nothing was written".format(what))
+    # The first occurrence is the one the install shows, which is what
+    # scripts/check-versions.sh reads; the rest may be a badge or a
+    # credit line and have to move with it.
+    reported.add(found[0])
+    plan.append((path, found, text, what))
+
+if len(reported) != 1:
+    raise SystemExit(
+        "the tree already disagrees about the version ({}), so a bump would "
+        "only hide it - nothing was written".format(
+            ", ".join("{} says {}".format(what, found[0])
+                     for _, found, _, what in plan)))
+old = reported.pop()
+
+if old == new:
+    print("already at {}".format(new))
+    sys.exit(0)
+
+# --- phase 2: compute every new text in memory ----------------------------
+updates = []
+for path, found, text, what in plan:
+    # Every occurrence of the old version in this file moves to the new one,
+    # wherever it sits (frontmatter, manifest, badge, credit line).
+    out, n = re.subn(re.escape(old), new, text)
+    if n == 0:
+        raise SystemExit(
+            "nothing to replace in the {} - nothing was written".format(what))
+    if n != len(found):
+        # The regex found fewer versions than there are plain occurrences
+        # of the old string - something else carries it, and we would be
+        # leaving that behind.
+        raise SystemExit(
+            "the {} holds {} version(s) but {} plain occurrence(s) of {} - "
+            "not sure what would move, nothing was written".format(
+                what, len(found), n, old))
+    updates.append((path, out))
+
+# --- phase 3: write, and put the old bytes back if a write fails ----------
+written = []
+try:
+    for path, out in updates:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(out)
+        written.append((path, dict((p, t) for p, _, t, _ in plan)[path]))
+except OSError as exc:
+    for path, before in written:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(before)
+    raise SystemExit(
+        "writing failed ({}), every file was put back".format(exc))
+
 print("bumped {} -> {}".format(old, new))
 PY
 
-# The marketplace carries the version twice, so the first sub may only have
-# replaced one of them. check-versions.sh is the proof that all of them
-# landed.
+# The proof that all of them landed. If it does not, the tree is already
+# written — but check-versions.sh failing here means the script above had
+# a bug, not that the bump was half-applied.
 bash "$ROOT/scripts/check-versions.sh"
