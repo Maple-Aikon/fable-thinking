@@ -31,6 +31,14 @@ NAME="fable-thinking"
 [ -d "$SRC" ] || { echo "missing skill dir: $SRC" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 is not installed" >&2; exit 1; }
 
+# The version lives in five places and a bump that misses one of them turns
+# the CI job red. That happened twice (1.13->1.14, 1.14->1.15), so the
+# packaging step refuses to produce an archive whose versions disagree.
+bash "$ROOT/scripts/check-versions.sh" || {
+  echo "the versions disagree - fix them before packaging (scripts/bump-version.sh does it for you)" >&2
+  exit 1
+}
+
 STAGE="$(mktemp -d)"
 CHECK="$(mktemp -d)"
 trap 'rm -rf "$STAGE" "$CHECK"' EXIT
