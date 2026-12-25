@@ -33,10 +33,12 @@ USAGE\n\
   goot validate --spec <file.json> --validate-input <file>\n\
                         Check a text against a constraint spec. Exit 0 = it passes,\n\
                         1 = it does not, 2 = the spec or input could not be read.\n\
-  goot replay --fixture <file.json> [--shortlist <n>] [--keep <n>] [--no-objection] [--json]\n\
+  goot replay --fixture <file.json> [--shortlist <n>] [--keep <n>] [--no-objection] [--merge] [--json]\n\
                         Run the red team again on a frozen run (a fixture or a\n\
                         pipeline.json). Only the red team runs: the branches and\n\
-                        the scores are read, not made.\n\
+                        the scores are read, not made. With --merge the branches\n\
+                        that survive are merged as well, exactly as the pipeline\n\
+                        merges them.\n\
   goot selftest\n\
 \n\
 CORE OPTIONS\n\
@@ -57,6 +59,8 @@ CORE OPTIONS\n\
   --fixture <file.json>     The frozen run to replay (replay).\n\
   --shortlist <n>          How many branches the replayed red team sees.\n\
   --no-objection           Replay without the judge's objection in the prompt.\n\
+  --merge                  Replay: merge the surviving branches too, and report\n\
+                             the merged answer.\n\
   --answer-text <text>     Inline answer for the floor check.\n\
   --temperature <f>        Sampling temperature for generation (default 0.85).\n\
   --judge-temperature <f>  Sampling temperature for the judge, attack and merge\n\
@@ -181,6 +185,9 @@ struct Options {
     shortlist: Option<usize>,
     /// Replay the red team without the judge's objection in its prompt.
     no_objection: bool,
+    /// `goot replay --merge`: after the red team, merge the branches that
+    /// survived, exactly as the pipeline would, and report the merged answer.
+    merge: bool,
     /// The shape report is not a flag any more: `goot graph` always reports
     /// the shape of the search it ran. The old flag is caught here so the
     /// user gets a pointer instead of "unknown option".
@@ -244,6 +251,7 @@ impl Default for Options {
             fixture_file: None,
             shortlist: None,
             no_objection: false,
+    merge: false,
             removed_shape_flag: false,
             task_type: None,
             threshold: None,
@@ -480,6 +488,7 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                 }
             }
             "--no-objection" => options.no_objection = true,
+            "--merge" => options.merge = true,
             "--killed" => {
                 if let Some(v) = take_value("--killed", &mut index) {
                     for id in v.split(',') {
@@ -1657,8 +1666,73 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
         }
     };
 
+    // With --merge, the surviving branches are merged the way the pipeline
+    // merges them: the same caveats, the same objection, the same fallback.
+    // The merge is a second model call, so it can fail on its own.
+    let merge = if options.merge {
+        Some(engine::merge_survivors(
+            &client,
+            &frozen.goal,
+            &frozen.ask,
+            &frozen.branches,
+            &frozen.scores,
+            &outcome.kept,
+            &outcome.objection,
+            &outcome.weakest_link,
+            options.judge_temperature.unwrap_or(0.2),
+        ))
+    } else {
+        None
+    };
+
     if options.json {
-        println!("{}", replay_json(&frozen, &outcome, width, with_objection).to_json_string());
+        let mut json = replay_json(&frozen, &outcome, width, with_objection);
+        if let Some(merge) = merge.as_ref() {
+            json.insert("merged_answer", Json::string(&merge.answer));
+            json.insert(
+                "merged_ids",
+                Json::arr(merge.merged_ids.iter().map(|id| Json::string(id)).collect()),
+            );
+            json.insert("merge_degraded", Json::Bool(merge.degraded));
+            json.insert("merge_empty", Json::Bool(merge.empty));
+            json.insert(
+                "merge_caveats",
+                Json::arr(
+                    merge
+                        .caveats
+                        .iter()
+                        .map(|(id, link)| {
+                            Json::obj(vec![
+                                ("id", Json::string(id)),
+                                ("weakest_link", Json::string(link)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            );
+            json.insert("merge_prompt", Json::string(&merge.prompt));
+            json.insert("merge_response", Json::string(&merge.response));
+            let floor_report = crate::floor::check(&frozen.ask, &merge.answer);
+            json.insert(
+                "merge_floor",
+                Json::obj(vec![
+                    ("ask_terms", Json::num(floor_report.ask_terms.len() as f64)),
+                    (
+                        "missing",
+                        Json::arr(
+                            floor_report
+                                .missing
+                                .iter()
+                                .map(|t| Json::string(&t.surface))
+                                .collect(),
+                        ),
+                    ),
+                    ("covered_ratio", Json::num(floor_report.covered_ratio())),
+                    ("clean", Json::Bool(floor_report.is_clean())),
+                ]),
+            );
+        }
+        println!("{}", json.to_json_string());
     } else {
         println!("shortlist: {}", outcome.shortlist.join(", "));
         println!(
@@ -1676,9 +1750,16 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
         if outcome.kept_empty {
             println!("no branch survived pruning: there is no answer to merge");
         }
+        if let Some(merge) = merge.as_ref() {
+            println!("merged: {}", merge.answer);
+            if merge.degraded {
+                println!("  (the merge failed — the best surviving branch was returned)");
+            }
+        }
     }
 
-    if outcome.degraded && !options.allow_degraded {
+    let degraded = outcome.degraded || merge.as_ref().map(|m| m.degraded).unwrap_or(false);
+    if degraded && !options.allow_degraded {
         eprintln!(
             "goot replay: degraded — the red team's reply could not be read. Pass --allow-degraded to accept it anyway."
         );

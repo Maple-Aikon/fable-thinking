@@ -154,6 +154,156 @@ impl Pipeline {
     }
 }
 
+/// What one merge produced.
+#[derive(Debug, Clone)]
+pub struct MergeOutcome {
+    /// The merged answer, or the "nothing survived" text when no branch did.
+    pub answer: String,
+    /// The branches that went into the merge, in the order they were kept.
+    pub merged_ids: Vec<String>,
+    /// The caveats the merge was asked to carry: the weakest link of every
+    /// surviving branch.
+    pub caveats: Vec<(String, String)>,
+    /// The red team text the merge was asked to carry: the objection and the
+    /// weakest link the red team found in the shortlist as a whole.
+    pub red_team: String,
+    /// The user prompt that was sent, so a reader can check what the merge
+    /// saw.
+    pub prompt: String,
+    /// The raw reply, so a reader can check what the merge said.
+    pub response: String,
+    /// True when the merge could not run and the best branch was returned
+    /// instead.
+    pub degraded: bool,
+    /// True when no branch survived, so there was no answer to merge.
+    pub empty: bool,
+    /// The lines the trace gained.
+    pub trace: Vec<String>,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+}
+
+/// Merge the surviving branches into one answer.
+///
+/// This is the merge of the pipeline, lifted out of `run()` so that it can
+/// be called on branches and scores that did not come from a live run — the
+/// frozen run of a replay, for instance. The contract is the same one the
+/// pipeline uses: the weakest link of every surviving branch travels into
+/// the prompt as a caveat, the red team's objection and its weakest link in
+/// the shortlist travel in as well, and the answer must not silently drop
+/// either.
+///
+/// `run()` calls this with the production settings, so the shipped run
+/// behaves exactly as before.
+pub fn merge_survivors(
+    llm: &dyn Llm,
+    goal: &str,
+    ask: &str,
+    branches: &[Branch],
+    scores: &[Score],
+    kept_ids: &[String],
+    objection: &str,
+    weakest_link: &str,
+    temperature: f64,
+) -> MergeOutcome {
+    let kept: Vec<(String, String)> = kept_ids
+        .iter()
+        .filter_map(|id| {
+            branches
+                .iter()
+                .find(|b| &b.id == id)
+                .map(|b| (b.id.clone(), b.text.clone()))
+        })
+        .collect();
+
+    if kept.is_empty() {
+        return MergeOutcome {
+            answer: String::from("No branch survived pruning. This run produced no answer — widen the fan-out or lower the diversity threshold."),
+            merged_ids: Vec::new(),
+            caveats: Vec::new(),
+            red_team: String::new(),
+            prompt: String::new(),
+            response: String::new(),
+            degraded: true,
+            empty: true,
+            trace: Vec::new(),
+            prompt_tokens: 0,
+            completion_tokens: 0,
+        };
+    }
+
+    let mut trace = vec![format!("merge: synthesising {} branches", kept.len())];
+
+    // The caveats the merge must carry: the weakest link of every
+    // surviving branch, plus the objection the red team raised about
+    // the shortlist and the weakest link it found in the merge.
+    let caveats: Vec<(String, String)> = kept_ids
+        .iter()
+        .filter_map(|id| {
+            scores
+                .iter()
+                .find(|score| &score.branch_id == id)
+                .map(|score| (score.branch_id.clone(), score.weakest_link.clone()))
+        })
+        .filter(|(_, link)| !link.trim().is_empty())
+        .collect();
+
+    let mut parts = Vec::new();
+    if !objection.trim().is_empty() {
+        parts.push(objection.trim().to_string());
+    }
+    if !weakest_link.trim().is_empty() {
+        parts.push(format!(
+            "Weakest link of the shortlist as a whole: {}",
+            weakest_link.trim()
+        ));
+    }
+    let red_team = parts.join("\n");
+
+    if !caveats.is_empty() {
+        trace.push(format!(
+            "merge: carrying {} branch caveat(s) and the red team objection",
+            caveats.len()
+        ));
+    }
+
+    let prompt = prompts::merge_branches(goal, ask, &kept, &caveats, &red_team);
+    match llm.chat(&prompt.system, &prompt.user, temperature) {
+        Ok(reply) => MergeOutcome {
+            answer: reply.content.trim().to_string(),
+            merged_ids: kept_ids.to_vec(),
+            caveats,
+            red_team,
+            prompt: prompt.user.clone(),
+            response: reply.content.clone(),
+            degraded: false,
+            empty: false,
+            trace,
+            prompt_tokens: reply.prompt_tokens,
+            completion_tokens: reply.completion_tokens,
+        },
+        Err(err) => {
+            trace.push(format!(
+                "merge: failed ({}), falling back to best branch",
+                err
+            ));
+            MergeOutcome {
+                answer: kept[0].1.clone(),
+                merged_ids: kept_ids.to_vec(),
+                caveats,
+                red_team,
+                prompt: prompt.user.clone(),
+                response: String::new(),
+                degraded: true,
+                empty: false,
+                trace,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+            }
+        }
+    }
+}
+
 pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, String> {
     let mut trace: Vec<String> = Vec::new();
     let mut degraded = false;
@@ -266,75 +416,25 @@ pub fn run(llm: Option<&dyn Llm>, config: PipelineConfig) -> Result<Pipeline, St
         ));
 
         // Merge.
-        let kept: Vec<(String, String)> = kept_ids
-            .iter()
-            .filter_map(|id| {
-                branches
-                    .iter()
-                    .find(|b| &b.id == id)
-                    .map(|b| (b.id.clone(), b.text.clone()))
-            })
-            .collect();
-        let answer = if kept.is_empty() {
-            degraded = true;
-            String::from("No branch survived pruning. This run produced no answer — widen the fan-out or lower the diversity threshold.")
-        } else {
-            trace.push(format!("merge: synthesising {} branches", kept.len()));
-            // The caveats the merge must carry: the weakest link of every
-            // surviving branch, plus the objection the red team raised about
-            // the shortlist and the weakest link it found in the merge.
-            let caveats: Vec<(String, String)> = kept_ids
-                .iter()
-                .filter_map(|id| {
-                    scores
-                        .iter()
-                        .find(|score| &score.branch_id == id)
-                        .map(|score| (score.branch_id.clone(), score.weakest_link.clone()))
-                })
-                .filter(|(_, link)| !link.trim().is_empty())
-                .collect();
-            let red_team = match &attack {
-                Some(report) => {
-                    let mut parts = Vec::new();
-                    if !report.objection.trim().is_empty() {
-                        parts.push(report.objection.trim().to_string());
-                    }
-                    if !report.weakest_link.trim().is_empty() {
-                        parts.push(format!(
-                            "Weakest link of the shortlist as a whole: {}",
-                            report.weakest_link.trim()
-                        ));
-                    }
-                    parts.join("\n")
-                }
-                None => String::new(),
-            };
-            if !caveats.is_empty() {
-                trace.push(format!(
-                    "merge: carrying {} branch caveat(s) and the red team objection",
-                    caveats.len()
-                ));
-            }
-            let prompt = prompts::merge_branches(
-                &config.goal,
-                &config.ask,
-                &kept,
-                &caveats,
-                &red_team,
-            );
-            match llm.chat(&prompt.system, &prompt.user, config.temperature_judge) {
-                Ok(reply) => {
-                    prompt_tokens += reply.prompt_tokens;
-                    completion_tokens += reply.completion_tokens;
-                    reply.content.trim().to_string()
-                }
-                Err(err) => {
-                    degraded = true;
-                    trace.push(format!("merge: failed ({}), falling back to best branch", err));
-                    kept[0].1.clone()
-                }
-            }
-        };
+        let merge = merge_survivors(
+            llm,
+            &config.goal,
+            &config.ask,
+            &branches,
+            &scores,
+            &kept_ids,
+            attack.as_ref().map(|report| report.objection.as_str()).unwrap_or(""),
+            attack
+                .as_ref()
+                .map(|report| report.weakest_link.as_str())
+                .unwrap_or(""),
+            config.temperature_judge,
+        );
+        trace.extend(merge.trace.clone());
+        degraded |= merge.degraded;
+        prompt_tokens += merge.prompt_tokens;
+        completion_tokens += merge.completion_tokens;
+        let answer = merge.answer.clone();
 
         let llm_label = llm.label();
         let floor_report = floor::check(&config.ask, &answer);
@@ -1520,5 +1620,124 @@ mod tests {
 
         assert!(outcome.degraded, "the reply could not be read");
         assert!(outcome.killed_ids.is_empty());
+    }
+
+    // ----------------------------------------------------------- merge ------
+
+    /// A merge LLM that records the prompt it was given.
+    fn merge_llm() -> (crate::llm::ClosureLlm, Arc<Mutex<Vec<String>>>) {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorder = Arc::clone(&seen);
+        let llm = crate::llm::ClosureLlm::new("test", move |_s: &str, u: &str, _t: f64| {
+            recorder.lock().unwrap().push(u.to_string());
+            Ok(crate::llm::Reply {
+                content: "the merged answer".to_string(),
+                prompt_tokens: 5,
+                completion_tokens: 5,
+            })
+        });
+        (llm, seen)
+    }
+
+    #[test]
+    fn the_merge_prompt_carries_the_surviving_branches_their_caveats_and_the_objection() {
+        let (branches, mut scores) = replay_fixture();
+        scores[0].weakest_link = "the rollback step is untested".to_string();
+        let (llm, seen) = merge_llm();
+
+        let outcome = merge_survivors(
+            &llm,
+            "a goal",
+            "a question",
+            &branches,
+            &scores,
+            &["b1".to_string(), "b3".to_string()],
+            "the objection the red team raised",
+            "the weakest link of the shortlist",
+            0.2,
+        );
+
+        assert!(!outcome.degraded);
+        assert!(!outcome.empty);
+        assert_eq!(outcome.answer, "the merged answer");
+        assert_eq!(outcome.merged_ids, vec!["b1".to_string(), "b3".to_string()]);
+
+        let prompt = seen.lock().unwrap()[0].clone();
+        assert!(prompt.contains("the first branch text"), "the branch text must be in the prompt");
+        assert!(prompt.contains("the third branch text"), "every surviving branch must be in the prompt");
+        assert!(!prompt.contains("the second branch text"), "a killed branch must not be in the prompt");
+        assert!(prompt.contains("the rollback step is untested"), "the caveat must be in the prompt");
+        assert!(prompt.contains("the objection the red team raised"), "the objection must be in the prompt");
+        assert!(prompt.contains("the weakest link of the shortlist"), "the shortlist's weakest link must be in the prompt");
+    }
+
+    #[test]
+    fn a_merge_with_no_surviving_branch_has_no_answer() {
+        let (branches, scores) = replay_fixture();
+        let (llm, seen) = merge_llm();
+
+        let outcome = merge_survivors(
+            &llm,
+            "a goal",
+            "a question",
+            &branches,
+            &scores,
+            &[],
+            "an objection",
+            "a weakest link",
+            0.2,
+        );
+
+        assert!(outcome.empty, "no branch survived, so there was nothing to merge");
+        assert!(outcome.degraded, "a run with no answer is degraded");
+        assert!(outcome.merged_ids.is_empty());
+        assert!(seen.lock().unwrap().is_empty(), "no model call should be made when nothing survived");
+    }
+
+    #[test]
+    fn a_failed_merge_falls_back_to_the_best_surviving_branch() {
+        let (branches, scores) = replay_fixture();
+        let llm = crate::llm::ClosureLlm::new("test", |_s: &str, _u: &str, _t: f64| {
+            Err("the model is unreachable".to_string())
+        });
+
+        let outcome = merge_survivors(
+            &llm,
+            "a goal",
+            "a question",
+            &branches,
+            &scores,
+            &["b1".to_string()],
+            "",
+            "",
+            0.2,
+        );
+
+        assert!(outcome.degraded, "a failed merge is degraded");
+        assert!(!outcome.empty);
+        assert_eq!(outcome.answer, "the first branch text", "the best surviving branch is the fallback");
+    }
+
+    #[test]
+    fn a_caveat_that_is_blank_does_not_travel_into_the_prompt() {
+        let (branches, scores) = replay_fixture();
+        let (llm, seen) = merge_llm();
+
+        // b3 has no weakest link at all, so no caveat block is due.
+        merge_survivors(
+            &llm,
+            "a goal",
+            "a question",
+            &branches,
+            &scores,
+            &["b3".to_string()],
+            "   ",
+            "   ",
+            0.2,
+        );
+
+        let prompt = seen.lock().unwrap()[0].clone();
+        assert!(!prompt.contains("Weakest link of the shortlist as a whole"));
+        assert!(!prompt.contains("CAVEATS THAT MUST SURVIVE"));
     }
 }
