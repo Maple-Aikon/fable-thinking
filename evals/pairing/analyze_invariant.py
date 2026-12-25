@@ -130,6 +130,19 @@ def main():
         ("kills per candidate", lambda r: r["n_killed"] / r["width"]),
         ("branches kept", lambda r: float(len(r.get("kept") or []))),
     )
+    def holm(pvalues):
+        """Holm-Bonferroni across the family, keeping the order."""
+        items = sorted(pvalues.items(), key=lambda kv: kv[1])
+        m = len(items)
+        out = {}
+        running = 0.0
+        for i, (key, p) in enumerate(items):
+            adjusted = min(1.0, max(running, (m - i) * p))
+            out[key] = adjusted
+            running = adjusted
+        return out
+
+    results = {}
     for arm_a, arm_b in (("w4-obj", "w4-noobj"), ("w2-obj", "w2-noobj")):
         pairs = []
         for cell in cells.values():
@@ -147,10 +160,25 @@ def main():
                 by_fixture[str(cell[arm_a].get("fixture"))].append(d)
             clusters = [sum(v) / len(v) for v in by_fixture.values()]
             lo, hi = bootstrap(clusters)
+            p = sign_flip(clusters)
+            results[(arm_a, arm_b, name)] = p
             print("  {:22s} mean diff={:+.3f}  cluster-bootstrap CI95 [{:+.3f}, {:+.3f}]  "
                   "exact sign-flip p={:.4f} ({} clusters)".format(
-                      name, st.mean(diffs), lo, hi, sign_flip(clusters), len(clusters)))
+                      name, st.mean(diffs), lo, hi, p, len(clusters)))
         print()
+
+    # These endpoints were not in the batch's original design: they came out
+    # of the post-hoc look at the shortlist invariant. So the family for
+    # correction is all of them, not just the three of one arm.
+    print("=== multiplicity: Holm across all {} endpoints of this post-hoc family ===".format(len(results)))
+    adjusted = holm(results)
+    for key in sorted(results, key=lambda k: results[k]):
+        print("  {:9s} vs {:9s} | {:22s} p={:.6f} -> Holm={:.6f}".format(
+            key[0], key[1], key[2], results[key], adjusted[key]))
+    print()
+    print("Read the adjusted column, not the raw one. These endpoints were")
+    print("chosen after seeing the data, so they are exploratory either way;")
+    print("the correction only shows how much of that is luck.")
 
 
 if __name__ == "__main__":

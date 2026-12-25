@@ -27,3 +27,14 @@ is the arm with the widest shortlist.
   kills per candidate    mean diff=-0.037  cluster-bootstrap CI95 [-0.250, +0.119]  exact sign-flip p=1.0000 (8 clusters)
   branches kept          mean diff=+0.000  cluster-bootstrap CI95 [+0.000, +0.000]  exact sign-flip p=1.0000 (8 clusters)
 
+=== multiplicity: Holm across all 6 endpoints of this post-hoc family ===
+  w4-obj    vs w4-noobj  | kills per candidate    p=0.007812 -> Holm=0.046875
+  w4-obj    vs w4-noobj  | all-killed (1/0)       p=0.015625 -> Holm=0.078125
+  w4-obj    vs w4-noobj  | branches kept          p=0.015625 -> Holm=0.078125
+  w2-obj    vs w2-noobj  | all-killed (1/0)       p=1.000000 -> Holm=1.000000
+  w2-obj    vs w2-noobj  | kills per candidate    p=1.000000 -> Holm=1.000000
+  w2-obj    vs w2-noobj  | branches kept          p=1.000000 -> Holm=1.000000
+
+Read the adjusted column, not the raw one. These endpoints were
+chosen after seeing the data, so they are exploratory either way;
+the correction only shows how much of that is luck.
