@@ -245,6 +245,10 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
     record["kept"] = payload.get("kept") or []
     record["kept_empty"] = bool(payload.get("kept_empty")) or not record["kept"]
     record["merge_degraded"] = bool(payload.get("merge_degraded"))
+    # `degraded` is the RED TEAM's flag: the reply could not be parsed, so
+    # its kills cannot be trusted. That is a transport/model failure of the
+    # run, not an outcome of the arm, and the two must not be pooled.
+    record["red_team_degraded"] = bool(payload.get("degraded"))
     record["merge_empty"] = bool(payload.get("merge_empty"))
     record["merged_ids"] = payload.get("merged_ids") or []
     record["merge_caveats"] = payload.get("merge_caveats") or []
@@ -262,6 +266,22 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
         # summary (it counts towards the empty-merge rate) but it has no
         # rubric score, because there is no answer to score.
         record["no_answer"] = True
+        return record
+
+    if record["merge_degraded"] and not record.get("merge_empty"):
+        # The merge itself fell back to the best surviving branch, so the
+        # answer is not a merge of several branches. It is still text, but
+        # it is not a measurement of the merge quality: flag it as a
+        # provider failure and keep it out of the quality comparison.
+        record["provider_failure"] = "the merge fell back to a single branch"
+        return record
+
+    if record["red_team_degraded"]:
+        # The red team replied but the reply could not be read, so the
+        # branches it killed are not trustworthy. The run still produced an
+        # answer, but it is not a clean measurement of the arm: mark it as a
+        # provider failure and keep it out of the quality comparison.
+        record["provider_failure"] = "red team reply could not be read"
         return record
 
     # ---- the judge: a different model family, a clean directory -----------

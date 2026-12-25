@@ -98,17 +98,34 @@ def index_rows(rows):
     return table
 
 
-def has_answer(row):
-    """An answer exists unless the red team killed every branch.
+def outcome(row):
+    """Classify one run.
 
-    A missing answer is an outcome of the arm, not missing data: it stays in
-    the denominator.
+    Three different things look alike in the raw log and must not be pooled:
+
+      * "no_answer"      the arm itself killed every branch, so there was
+                         nothing to merge. That is an OUTCOME of the arm.
+      * "provider_fail"  the red team or the merge model produced something
+                         unreadable (HTTP 429, timeout, unparseable reply).
+                         That is a PROVIDER FAILURE, not an outcome.
+      * "answer"         a merged answer was produced.
+
+    Only the first two are treated as "no answer" for the availability
+    metric; provider failures are reported on their own row so they can be
+    excluded rather than silently charged to the arm.
     """
-    if row.get("no_answer") or row.get("merge_empty"):
-        return 0
+    if row.get("provider_failure"):
+        return "provider_fail"
+    if row.get("no_answer") or row.get("merge_empty") or row.get("kept_empty"):
+        return "no_answer"
     if row.get("merged_answer"):
-        return 1
-    return 0
+        return "answer"
+    return "provider_fail"
+
+
+def has_answer(row):
+    """1 when the run produced an answer the judge could score."""
+    return 1 if outcome(row) == "answer" else 0
 
 
 # --------------------------------------------------------------------------
@@ -233,6 +250,69 @@ def paired_rubric(table, arm_a, arm_b, seed=20261225, boots=4000):
     return result
 
 
+
+def fixture_level_diffs(table, arm_a, arm_b, field="rubric_total"):
+    """Mean per fixture of the paired difference, one number per cluster.
+
+    The repeats inside a fixture are not independent, so the unit of
+    analysis is the fixture. With few clusters a percentile bootstrap is
+    unreliable, so the fixture-level differences are tested with an exact
+    sign-flip permutation (all 2**k sign assignments).
+    """
+    per_fixture = collections.defaultdict(list)
+    for key in sorted(table):
+        if arm_a not in table[key] or arm_b not in table[key]:
+            continue
+        a = table[key][arm_a]
+        b = table[key][arm_b]
+        if a.get(field) is None or b.get(field) is None:
+            continue
+        if not has_answer(a) or not has_answer(b):
+            continue
+        per_fixture[key[0]].append(a[field] - b[field])
+    if not per_fixture:
+        return None, {}
+    means = {f: statistics.mean(v) for f, v in sorted(per_fixture.items())}
+    return [means[f] for f in sorted(means)], means
+
+
+def sign_flip_p(values):
+    """Exact two-sided sign-flip permutation p-value on cluster means.
+
+    With k clusters there are 2**k sign assignments; the p-value is the
+    fraction whose |mean| is at least as extreme as the observed one. This
+    is exact, unlike a percentile bootstrap on a handful of clusters.
+    """
+    k = len(values)
+    if k == 0:
+        return 1.0
+    obs = abs(statistics.mean(values))
+    total = 0
+    extreme = 0
+    for mask in range(2 ** k):
+        ssum = 0.0
+        for i, v in enumerate(values):
+            ssum += v if (mask >> i) & 1 == 0 else -v
+        total += 1
+        if abs(ssum / k) >= obs - 1e-12:
+            extreme += 1
+    return extreme / total
+
+
+def mde_80(sd, n_clusters, alpha=0.05, power=0.80):
+    """Minimum detectable effect at the given power, on the cluster scale.
+
+    For a paired design the relevant n is the number of independent clusters,
+    not the number of runs.
+    """
+    if not n_clusters or sd is None:
+        return None
+    from statistics import NormalDist
+    z_alpha = NormalDist().inv_cdf(1 - alpha / 2)
+    z_beta = NormalDist().inv_cdf(power)
+    return (z_alpha + z_beta) * sd / math.sqrt(n_clusters)
+
+
 # --------------------------------------------------------------------------
 def main(argv):
     if len(argv) < 2:
@@ -287,6 +367,22 @@ def main(argv):
         print("{:22s} n={:3d} mean diff={:+.2f} median={:+.2f} sign p={} | cluster-bootstrap CI {} | MDE±{}"
               .format(a + " vs " + b, res["n_pairs_conditional"], res["mean_diff"],
                       res["median_diff"], st["p"], cb, res["mde_95pct_halfwidth"]))
+
+    print("\n=== fixture-level (cluster) test: exact sign-flip + MDE at 80% power ===")
+    for a, b in comparisons:
+        values, per_fixture = fixture_level_diffs(table, a, b)
+        if not values:
+            continue
+        mean = statistics.mean(values)
+        sd = statistics.stdev(values) if len(values) > 1 else None
+        p = sign_flip_p(values)
+        mde = mde_80(sd, len(values))
+        verdict = "inconclusive" if (p > 0.05 and mde and abs(mean) < mde) else ""
+        print("{:22s} clusters={} mean={:+.2f} sd={} sign-flip p={} | MDE80 +/-{} {}"
+              .format(a + " vs " + b, len(values), mean,
+                      round(sd, 2) if sd is not None else None, round(p, 4),
+                      round(mde, 2) if mde else None, verdict))
+        print("{:22s} per-fixture means: {}".format("", {f: round(v, 2) for f, v in per_fixture.items()}))
 
     print("\n=== per-fixture rubric (conditional) ===")
     for arm in ARMS:
