@@ -1,0 +1,1 @@
+{"arm": "w4-obj", "width": 4, "objection": true, "repeat": 1, "fixture": 6, "rubric_total": 33, "rubric_dims": {"cost": 2, "evidence": 1, "goal_fidelity": 1, "mechanism": 2, "novelty": 3, "risk": 3}, "judge_degraded": false, "judge_attempts": 2, "provenance": "rejudged on the SAVED merged_answer; the attack was NOT re-run", "rejudged_at": "2026-12-26"}

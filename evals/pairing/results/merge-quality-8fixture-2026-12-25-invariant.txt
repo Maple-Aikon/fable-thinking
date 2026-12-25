@@ -1,0 +1,29 @@
+raw rows: 320
+fixtures: 8
+
+=== the invariant: every merged branch should have been seen by the red team ===
+arm           runs     unexamined      runs w/ >=1     all-killed   kept/run
+w2-noobj        80      80 (50.0%)      46 (57.5%)             0       2.00
+w2-obj          80      74 (46.2%)      47 (58.8%)             0       2.00
+w4-noobj        80       0 (0.0%)       0 (0.0%)            20       1.34
+w4-obj          80       0 (0.0%)       0 (0.0%)            53       0.60
+
+A non-zero 'unexamined' column means the arm merged in material the red
+team never saw - the exact anti-pattern the production comment warns
+about. The production configuration (shortlist = keep + 2, objection on)
+is the arm with the widest shortlist.
+
+=== paired, at the production width: objection on vs off ===
+    The two arms differ only in whether the judge's objection travels
+    with each branch, so this is the clean contrast: same width, same
+    branches, same scores.
+--- w4-obj vs w4-noobj ---
+  all-killed (1/0)       mean diff=+0.412  cluster-bootstrap CI95 [+0.225, +0.600]  exact sign-flip p=0.0156 (8 clusters)
+  kills per candidate    mean diff=+0.269  cluster-bootstrap CI95 [+0.150, +0.406]  exact sign-flip p=0.0078 (8 clusters)
+  branches kept          mean diff=-0.738  cluster-bootstrap CI95 [-1.150, -0.375]  exact sign-flip p=0.0156 (8 clusters)
+
+--- w2-obj vs w2-noobj ---
+  all-killed (1/0)       mean diff=+0.000  cluster-bootstrap CI95 [+0.000, +0.000]  exact sign-flip p=1.0000 (8 clusters)
+  kills per candidate    mean diff=-0.037  cluster-bootstrap CI95 [-0.250, +0.119]  exact sign-flip p=1.0000 (8 clusters)
+  branches kept          mean diff=+0.000  cluster-bootstrap CI95 [+0.000, +0.000]  exact sign-flip p=1.0000 (8 clusters)
+
