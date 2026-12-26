@@ -1,0 +1,87 @@
+rows: 384  scored: 303  no answer: 51  failed: 30
+  failure x30: the judge degraded to the heuristic scorer: not a judgement
+
+arm            n   rubric median   mean   Floor clean   caveat ret.   branches merged   no answer
+w2-noobj       58        50.0    51.3     12/58      0.96        2.00        0
+w2-obj         59        48.0    50.2     13/59      0.98        2.00        0
+w2-tail-noobj  57        48.0    49.2     10/57      0.97        2.00        0
+w2-tail-obj    59        51.0    55.1     15/59      0.98        2.00        0
+w4-noobj       47        51.0    53.0     21/47      0.96        1.79       12
+w4-obj         23        49.0    50.4      7/23      0.98        1.78       39
+
+the confound, measured directly: what the red team did and did not see
+arm             n   shortlist   unseen kept   unseen share   kill rate/cand   ranks killed
+w2-noobj        58       2.0         0.84         0.422          0.422   r0:22 r1:27
+w2-obj          59       2.0         1.00         0.500          0.500   r0:30 r1:29
+w2-tail-noobj   57       2.0         2.00         1.000          0.307   r2:21 r3:14
+w2-tail-obj     59       2.0         2.00         1.000          0.415   r2:31 r3:18
+w4-noobj        47       4.0         0.00         0.000          0.346   r0:12 r1:19 r2:22 r3:12
+w4-obj          23       4.0         0.00         0.000          0.359   r0:5 r1:8 r2:6 r3:14
+
+sign test on the paired difference of the rubric score (A = first column)
+comparison                      pairs   A>B   B>A  tie      p raw     p Holm
+width, no objection               47     25    20    2  0.551484  1.0000
+width, with objection             22      8    14    0  0.286279  1.0000
+objection, narrow shortlist       58     28    28    2  1.000000  1.0000
+objection, wide shortlist         21      8    13    0  0.383310  1.0000
+offset, same width, objection     58     31    26    1  0.596642  1.0000
+offset, same width, no objection    57     28    28    1  1.000000  1.0000
+width at the tail offset          23      7    15    1  0.133801  0.9366
+width at the tail offset          47     30    16    1  0.054076  0.4326
+
+sign test on the paired difference of the caveat retention (A = first column)
+comparison                      pairs   A>B   B>A  tie      p raw     p Holm
+width, no objection               47      3     4   40  1.000000  1.0000
+width, with objection             22      2     1   19  1.000000  1.0000
+objection, narrow shortlist       58      5     2   51  0.453125  1.0000
+objection, wide shortlist         21      2     1   18  1.000000  1.0000
+offset, same width, objection     58      2     2   54  1.000000  1.0000
+offset, same width, no objection    57      4     2   51  0.687500  1.0000
+width at the tail offset          23      0     1   22  1.000000  1.0000
+width at the tail offset          47      3     4   40  1.000000  1.0000
+
+sign test on the paired difference of the number of merged branches (A = first column)
+comparison                      pairs   A>B   B>A  tie      p raw     p Holm
+width, no objection               47      0    10   37  0.001953  0.0156
+width, with objection             22      0     5   17  0.062500  0.3750
+objection, narrow shortlist       58      0     0   58  1.000000  1.0000
+objection, wide shortlist         21      1     5   15  0.218750  0.8750
+offset, same width, objection     58      0     0   58  1.000000  1.0000
+offset, same width, no objection    57      0     0   57  1.000000  1.0000
+width at the tail offset          23      0     5   18  0.062500  0.3750
+width at the tail offset          47      0    10   37  0.001953  0.0156
+
+the clean measurement: same width, different set of branches
+pair                          pairs   mean A   mean B   diff    sign p     verdict
+w2 top-2 vs w2 rank-3-4 (objection)         58     50.3     55.1    -4.8   0.5966   no difference
+w2 top-2 vs w2 rank-3-4 (no objection)      57     51.2     49.2     2.1   1.0000   no difference
+w2 rank-3-4 vs w4 all (objection)           23     58.3     50.4     7.9   0.1338   no difference
+w2 rank-3-4 vs w4 all (no objection)        47     48.9     53.0    -4.2   0.0541   no difference
+
+does the unseen share predict the score, within an arm?
+arm             n   unseen share mean   rubric mean at unseen=0   rubric mean at unseen>0
+w2-noobj        58               0.422                    51.1                   51.4
+w2-obj          59               0.500                    54.1                   48.0
+w2-tail-noobj   57               1.000   (one side is empty: n0=0, n+=57)
+w2-tail-obj     59               1.000   (one side is empty: n0=0, n+=59)
+w4-noobj        47               0.000   (one side is empty: n0=47, n+=0)
+w4-obj          23               0.000   (one side is empty: n0=23, n+=0)
+
+rubric median per fixture and arm
+fixture      w2-noobj        w2-obj  w2-tail-noobj   w2-tail-obj      w4-noobj        w4-obj
+0                60.5          64.0          47.0          61.5          67.0          44.5
+1                47.5          43.5          45.5          48.0          48.0          59.0
+2                56.0          57.5          58.0          87.0          75.0          55.0
+3                49.0          48.5          51.0          50.5          49.5          49.0
+4                51.0          39.0          48.0          53.0          51.0          40.0
+5                41.0          45.0          46.5          42.5          49.0          51.5
+6                51.0          48.0          48.0          44.5          42.0          51.0
+7                51.5          47.5          49.5          50.5          52.0             -
+
+elapsed seconds per arm (median / max)
+  w2-noobj         5.0 /    9.7
+  w2-obj           5.0 /    9.6
+  w2-tail-noobj    4.8 /   11.4
+  w2-tail-obj      5.1 /   12.1
+  w4-noobj         5.3 /   13.7
+  w4-obj           5.7 /    9.4

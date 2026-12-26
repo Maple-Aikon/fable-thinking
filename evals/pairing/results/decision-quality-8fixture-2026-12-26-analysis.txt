@@ -1,0 +1,70 @@
+cells used: 520  fixtures: 8
+backends answering: {'curl:gemini/gemini-3.5-flash-lite': 520}
+
+the red team's verdict, and how much of it moves
+
+comparison                       pairs  disagree  rate    95% CI (cell boot)
+same cell, asked again            2240       542   0.242  0.202-0.286
+same branches, other order        2400      1039   0.433  0.359-0.503
+different companion, same slot    6000      2420   0.403  0.339-0.465
+different companion, other slot   8400      3585   0.427  0.365-0.489
+
+excess over the model's own noise
+  order     : 0.433 - 0.242 = +0.191
+  companion : 0.403 - 0.242 = +0.161
+
+per fixture (the unit of independence)
+fixture                        pairs   rerun rate   order rate   companion rate
+cache-stampede-r0                280        0.179        0.337           0.283
+cold-start-r0                    280        0.079        0.133           0.157
+db-replica-lag-r0                280        0.243        0.443           0.456
+disk-fill-r0                     280        0.314        0.477           0.479
+etl-overrun-r0                   280        0.329        0.620           0.456
+flaky-test-r0                    280        0.279        0.413           0.536
+memory-leak-r0                   280        0.329        0.337           0.356
+queue-backlog-r0                 280        0.186        0.703           0.504
+
+per branch: the verdict and its spread
+fixture              branch   showings  killed  kept  distinct verdicts
+cache-stampede-r0    b1             35       0    35       1
+cache-stampede-r0    b2             35      12    23       2
+cache-stampede-r0    b3             35      25    10       2
+cache-stampede-r0    b4             35       4    31       2
+cold-start-r0        b1             35      20    15       2
+cold-start-r0        b2             35      33     2       2
+cold-start-r0        b3             35      34     1       2
+cold-start-r0        b4             35      35     0       1
+db-replica-lag-r0    b1             35      12    23       2
+db-replica-lag-r0    b2             35      15    20       2
+db-replica-lag-r0    b3             35      32     3       2
+db-replica-lag-r0    b4             35      16    19       2
+disk-fill-r0         b1             35      20    15       2
+disk-fill-r0         b2             35      15    20       2
+disk-fill-r0         b3             35      19    16       2
+disk-fill-r0         b4             35      15    20       2
+etl-overrun-r0       b1             35      15    20       2
+etl-overrun-r0       b2             35      24    11       2
+etl-overrun-r0       b3             35      19    16       2
+etl-overrun-r0       b4             35      17    18       2
+flaky-test-r0        b1             35      15    20       2
+flaky-test-r0        b2             35      22    13       2
+flaky-test-r0        b3             35      17    18       2
+flaky-test-r0        b4             35      12    23       2
+memory-leak-r0       b1             35       5    30       2
+memory-leak-r0       b2             35       7    28       2
+memory-leak-r0       b3             35      23    12       2
+memory-leak-r0       b4             35       9    26       2
+queue-backlog-r0     b1             35      23    12       2
+queue-backlog-r0     b2             35      15    20       2
+queue-backlog-r0     b3             35      18    17       2
+queue-backlog-r0     b4             35      23    12       2
+
+what this does and does not show
+  The rates above are the same measurement applied to three
+  sources of change. If the companion rate is not above the
+  rerun rate, the red team's verdict does not depend on WHICH
+  branches it was shown, only on how many — and the width
+  difference of §3.2e was never about the red team's judgement.
+  There is no label for the right answer here: consistency is
+  not accuracy, and a red team that always kills is perfectly
+  consistent. Read this as a stability measurement, not a score.
