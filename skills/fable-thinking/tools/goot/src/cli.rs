@@ -58,6 +58,8 @@ CORE OPTIONS\n\
   --validate-input <file>  Text to check with validate.\n\
   --fixture <file.json>     The frozen run to replay (replay).\n\
   --shortlist <n>          How many branches the replayed red team sees.\n\
+  --shortlist-offset <n>   Where that shortlist starts, in ranks: 0 is the best\n\
+                             branch, 2 skips the two best (replay).\n\
   --no-objection           Replay without the judge's objection in the prompt.\n\
   --merge                  Replay: merge the surviving branches too, and report\n\
                              the merged answer.\n\
@@ -183,6 +185,9 @@ struct Options {
     fixture_file: Option<String>,
     /// How many branches the replayed red team sees.
     shortlist: Option<usize>,
+    /// Where the replayed red team's shortlist starts, in ranks. 0 is the
+    /// best branch, 2 skips the two best.
+    shortlist_offset: Option<usize>,
     /// Replay the red team without the judge's objection in its prompt.
     no_objection: bool,
     /// `goot replay --merge`: after the red team, merge the branches that
@@ -250,6 +255,7 @@ impl Default for Options {
             validate_input: None,
             fixture_file: None,
             shortlist: None,
+            shortlist_offset: None,
             no_objection: false,
             merge: false,
             removed_shape_flag: false,
@@ -485,6 +491,11 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
             "--shortlist" => {
                 if let Some(v) = take_value("--shortlist", &mut index) {
                     options.shortlist = v.parse().ok();
+                }
+            }
+            "--shortlist-offset" => {
+                if let Some(v) = take_value("--shortlist-offset", &mut index) {
+                    options.shortlist_offset = v.parse().ok();
                 }
             }
             "--no-objection" => options.no_objection = true,
@@ -1652,8 +1663,12 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
     };
     let width = options.shortlist.unwrap_or_else(|| keep.max(2) + 2);
     let with_objection = !options.no_objection;
+    // Where the shortlist starts, in ranks. Without the flag it starts at
+    // the best branch, which is the production behaviour: the red team
+    // sees the best `width` branches.
+    let offset = options.shortlist_offset.unwrap_or(0);
 
-    let outcome = match engine::replay_attack(
+    let outcome = match engine::replay_attack_range(
         &client,
         &frozen.goal,
         &frozen.ask,
@@ -1661,6 +1676,7 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
         &frozen.branches,
         &frozen.scores,
         width,
+        offset,
         with_objection,
     ) {
         Ok(outcome) => outcome,
@@ -1694,6 +1710,7 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
 
     if options.json {
         let mut json = replay_json(&frozen, &outcome, width, with_objection);
+        json.insert("shortlist_offset", Json::num(offset as f64));
         if let Some(merge) = merge.as_ref() {
             json.insert("merged_answer", Json::string(&merge.answer));
             json.insert(

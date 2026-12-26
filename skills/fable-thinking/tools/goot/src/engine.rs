@@ -973,7 +973,30 @@ pub fn build_shortlist(
     width: usize,
     with_objection: bool,
 ) -> Vec<AttackCandidate> {
-    let ids = top_ids(scores, width);
+    build_shortlist_range(scores, branches, width, 0, with_objection)
+}
+
+/// The branches the red team is asked about, taken from a rank offset.
+///
+/// `offset` is how many of the best branches to skip before the shortlist
+/// starts. At offset 0 this is exactly `build_shortlist`: the top `width`
+/// branches by score. At a higher offset the red team is shown a DIFFERENT
+/// SET of the same branches — which is what separates "the red team saw
+/// more branches" from "the red team is a better judge": holding the width
+/// fixed and moving the offset changes only WHICH branches the red team
+/// looks at.
+///
+/// An offset past the end of the score list yields an empty shortlist, and
+/// an empty shortlist is a red team that saw nothing — not an error, and
+/// not the same thing as a shortlist of zero width with branches in it.
+pub fn build_shortlist_range(
+    scores: &[Score],
+    branches: &[Branch],
+    width: usize,
+    offset: usize,
+    with_objection: bool,
+) -> Vec<AttackCandidate> {
+    let ids = top_ids_range(scores, width, offset);
     ids.iter()
         .filter_map(|id| {
             branches.iter().find(|b| &b.id == id).map(|b| {
@@ -1041,7 +1064,38 @@ pub fn replay_attack(
     width: usize,
     with_objection: bool,
 ) -> Result<ReplayOutcome, String> {
-    let shortlist = build_shortlist(scores, branches, width, with_objection);
+    replay_attack_range(
+        llm,
+        goal,
+        ask,
+        keep,
+        branches,
+        scores,
+        width,
+        0,
+        with_objection,
+    )
+}
+
+/// Replay the red team on a shortlist that starts at a rank offset.
+///
+/// Same red team, same branches, same scores — only the SET of branches the
+/// red team is shown changes. That is the point of the offset: it holds the
+/// number of branches the red team sees fixed, so any difference in what
+/// comes out is a difference in the red team's judgement of THOSE branches,
+/// not in how many branches it was allowed to look at.
+pub fn replay_attack_range(
+    llm: &dyn Llm,
+    goal: &str,
+    ask: &str,
+    keep: usize,
+    branches: &[Branch],
+    scores: &[Score],
+    width: usize,
+    offset: usize,
+    with_objection: bool,
+) -> Result<ReplayOutcome, String> {
+    let shortlist = build_shortlist_range(scores, branches, width, offset, with_objection);
     let shortlist_ids: Vec<String> = shortlist.iter().map(|c| c.id.clone()).collect();
 
     if shortlist.is_empty() {
@@ -1108,9 +1162,14 @@ pub fn prune(scores: &[Score], killed: &[String], keep: usize) -> Vec<String> {
     kept
 }
 
-fn top_ids(scores: &[Score], count: usize) -> Vec<String> {
+/// The ids of `count` branches, starting `offset` ranks down the score list.
+///
+/// The scores arrive sorted by total, descending, so the offset is a rank:
+/// offset 0 is the best branch, offset 1 the second best, and so on.
+fn top_ids_range(scores: &[Score], count: usize, offset: usize) -> Vec<String> {
     scores
         .iter()
+        .skip(offset)
         .take(count.max(1))
         .map(|s| s.branch_id.clone())
         .collect()
@@ -1181,7 +1240,7 @@ mod tests {
     }
 
     /// Four branches with scores, sorted by total descending, the way
-    /// `prune` and `top_ids` expect them.
+    /// `prune` and `top_ids_range` expect them.
     fn scored() -> Vec<Score> {
         vec![
             score("b1", 99.0),
@@ -1200,6 +1259,80 @@ mod tests {
             killer: String::new(),
             source: ScoreSource::LlmJudge,
         }
+    }
+
+    fn branches_of(ids: &[&str]) -> Vec<Branch> {
+        ids.iter()
+            .map(|id| Branch {
+                id: id.to_string(),
+                persona: "p".to_string(),
+                persona_name: "n".to_string(),
+                text: format!("text of {}", id),
+                summary: String::new(),
+                max_similarity: 0.0,
+                regenerated: false,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_offset_shortlist_starts_further_down_the_score_list() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        let top = build_shortlist(&scores, &branches, 2, true);
+        assert_eq!(
+            top.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["b1", "b4"],
+            "offset 0 is the best-scoring branches"
+        );
+
+        let tail = build_shortlist_range(&scores, &branches, 2, 2, true);
+        assert_eq!(
+            tail.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["b2", "b3"],
+            "offset 2 skips the two best branches"
+        );
+    }
+
+    #[test]
+    fn an_offset_shortlist_has_the_same_width_as_the_top_one() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+        assert_eq!(
+            build_shortlist(&scores, &branches, 2, true).len(),
+            build_shortlist_range(&scores, &branches, 2, 2, true).len(),
+            "the offset must not change HOW MANY branches the red team sees"
+        );
+    }
+
+    #[test]
+    fn an_offset_past_the_end_yields_an_empty_shortlist() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+        let past = build_shortlist_range(&scores, &branches, 2, 9, true);
+        assert!(past.is_empty(), "a shortlist that starts past the end is empty");
+    }
+
+    #[test]
+    fn the_offset_shortlist_carries_the_objection_of_its_own_branches() {
+        let mut scores = scored();
+        scores[0].killer = "the top branch names a file that does not exist".to_string();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        let tail = build_shortlist_range(&scores, &branches, 2, 2, true);
+        assert!(
+            tail.iter().all(|c| c.judge_objection.is_empty()),
+            "the tail branches have no objection of their own"
+        );
+
+        let top = build_shortlist_range(&scores, &branches, 1, 0, true);
+        assert!(
+            top[0].judge_objection.contains("does not exist"),
+            "the objection travels with the branch it belongs to"
+        );
     }
 
     #[test]
