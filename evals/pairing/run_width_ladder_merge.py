@@ -408,6 +408,7 @@ def main():
                     jobs.append((path, fixture, list(order[:width]), layout_index, width, repeat))
 
     done = set()
+    rows_on_disk = []
     if args.resume and os.path.exists(args.out):
         # A cell is identified by what it asked, not by its index: the
         # fixture, the layout, the width, the repeat.  A cell that is
@@ -420,10 +421,39 @@ def main():
                 row = json.loads(line)
             except Exception:
                 continue
+            rows_on_disk.append(row)
             if row.get("error"):
                 continue
             done.add((row.get("fixture"), row.get("layout"), row.get("width"),
                       row.get("repeat")))
+        # The models are part of what the cell MEANT.  A cell that was
+        # judged by one model and a cell that was judged by another are
+        # not the same measurement, so they must not be pooled - and a
+        # resume must not treat the old one as done for the new one.
+        # Without this, a resumed file silently mixes two judges and
+        # every number computed from it is half of one experiment and
+        # half of another.
+        seen_models = set((row.get("merge_model"), row.get("judge_model"))
+                          for row in rows_on_disk)
+        wanted = (args.merge_model, args.judge_model)
+        # ANY row written with a different pair is a different measurement.
+        # A file that mixes two judges holds half of one experiment and
+        # half of another, and every number computed from it is then
+        # neither.  The check is on the whole set, not on whether the
+        # wanted pair happens to appear in it.
+        if seen_models and seen_models != {wanted}:
+            print("resume: REFUSING to mix models.", flush=True)
+            print("  the file on disk holds: {}".format(
+                ", ".join("{}/{}".format(m[0], m[1])
+                          for m in sorted(seen_models))), flush=True)
+            print("  this run uses: {}/{}".format(wanted[0], wanted[1]),
+                  flush=True)
+            print("  use a different --out, or delete the old file, or run "
+                  "the same models again.", flush=True)
+            sys.exit(2)
+        if seen_models:
+            print("resume: file uses {}/{} (matches)".format(
+                wanted[0], wanted[1]), flush=True)
         if done:
             jobs = [j for j in jobs
                     if (os.path.basename(os.path.dirname(j[0])), j[3], j[4], j[5])
