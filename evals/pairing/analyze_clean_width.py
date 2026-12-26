@@ -245,12 +245,36 @@ def variance_split(showings):
     }
 
 
-def permutation_p(showings, rounds=2000, seed=2026):
-    """Permutation test on the between-branch share of the variance."""
+def permutation_p(showings, rounds=2000, seed=2026, structured=False):
+    """Permutation test on the between-branch share of the variance.
+
+    With structured=True the permutation keeps the fixture blocks intact:
+    within a fixture the branch LABELS are permuted among the branch
+    groups, so every branch keeps its number of showings and the
+    fixture-level verdict distribution is untouched. What it destroys is
+    only the identity of the branch - which is exactly the null hypothesis
+    "the verdict carries no branch signal".
+
+    The unstructured variant shuffles verdicts across the whole cell
+    freely. It also destroys the fixture structure, so it can inflate the
+    apparent branch share; it is kept for comparison only.
+    """
     keys = sorted(showings)
     groups = [[e["verdict"] for e in showings[k]] for k in keys]
     sizes = [len(g) for g in groups]
     labels = [x for g in groups for x in g]
+
+    # Start offset of each branch group inside the flattened label list.
+    offsets = []
+    running = 0
+    for size in sizes:
+        offsets.append(running)
+        running += size
+
+    # Branch groups grouped by fixture, for the structured permutation.
+    by_fixture = collections.defaultdict(list)
+    for i, k in enumerate(keys):
+        by_fixture[k[0]].append(i)
 
     def share(shuffled):
         means = []
@@ -267,8 +291,27 @@ def permutation_p(showings, rounds=2000, seed=2026):
     rng = random.Random(seed)
     hits = 0
     for _ in range(rounds):
-        shuffled = labels[:]
-        rng.shuffle(shuffled)
+        if structured:
+            shuffled = [None] * len(labels)
+            for fixture, fkeys in by_fixture.items():
+                # All verdicts of this fixture, shuffled together, then handed
+                # back to the branches with each branch keeping its own
+                # number of showings. The fixture-level distribution and
+                # every branch's sample size survive; only the identity of
+                # the branch is destroyed.
+                pool = []
+                for gi in fkeys:
+                    pool.extend(groups[gi])
+                rng.shuffle(pool)
+                pos = 0
+                for gi in fkeys:
+                    n = len(groups[gi])
+                    start = offsets[gi]
+                    shuffled[start:start + n] = pool[pos:pos + n]
+                    pos += n
+        else:
+            shuffled = labels[:]
+            rng.shuffle(shuffled)
         if share(shuffled) >= observed:
             hits += 1
     return observed, hits / rounds
@@ -316,7 +359,10 @@ def branch_property(rows, width=2):
     print("  within-branch (the company)         : %.4f  (%.1f%%)" % (
         split["ss_within"], 100 * split["share_within"]))
     observed, p = permutation_p(showings)
-    print("  permutation test on the between-branch share: p = %.4f" % p)
+    print("  permutation test (unstructured) on the between-branch share: p = %.4f" % p)
+    _, ps = permutation_p(showings, structured=True)
+    print("  permutation test (STRUCTURED: branch labels permuted within each")
+    print("  fixture, so the fixture blocks survive): p = %.4f" % ps)
     print()
     if p < 0.05:
         print("  => the branch DOES carry a property: the verdict is not only a")
