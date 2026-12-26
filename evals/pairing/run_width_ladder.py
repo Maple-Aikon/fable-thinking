@@ -144,7 +144,7 @@ def write_workdir(workdir, base_url, model, api_key):
     return binary
 
 
-def attempt(binary, fixture_path, ids, timeout):
+def attempt(binary, fixture_path, ids, timeout, objection=True):
     """One replay of the red team on a named set of branches."""
     cmd = [
         binary, "replay",
@@ -153,6 +153,13 @@ def attempt(binary, fixture_path, ids, timeout):
         "--decision-only",
         "--json",
     ]
+    if objection:
+        # The judge's objection ("the killer") is put in the red team's
+        # prompt. It is a strong lead, and the red team is told it may
+        # disagree with it. Turning it off makes the red team read the
+        # branch on its own, which is the arm that isolates how much of
+        # the decision comes from the branch and how much from the judge.
+        cmd.append("--no-objection")
 
     started = time.time()
     # A freshly copied binary can still be held open by the kernel for a
@@ -212,7 +219,7 @@ def attempt(binary, fixture_path, ids, timeout):
 
 
 def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
-             api_key, timeout, attempts=ATTEMPTS):
+             api_key, timeout, attempts=ATTEMPTS, objection=True):
     """One cell of the ladder, retried while the transport fails."""
     work = tempfile.mkdtemp(prefix="wl-")
     try:
@@ -221,7 +228,8 @@ def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
         tries = 0
         for attempt_no in range(attempts):
             tries += 1
-            row = attempt(binary, fixture_path, ids, timeout)
+            row = attempt(binary, fixture_path, ids, timeout,
+                          objection=objection)
             if not row.get("error"):
                 break
             if row.get("rate_limited"):
@@ -257,6 +265,10 @@ def main():
     ap.add_argument("--resume", action="store_true",
                     help="keep the cells already in --out and run only the missing ones")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--no-objection", action="store_true",
+                    help="run the red team WITHOUT the scoring judge's "
+                         "objection in its prompt (isolates the objection's "
+                         "influence on the decision)")
     args = ap.parse_args()
 
     GOOT_BIN = os.path.abspath(args.goot)
@@ -311,6 +323,7 @@ def main():
             pool.submit(
                 run_cell, path, ids, layout_index, width, repeat, args.base_url,
                 args.model, args.api_key, args.timeout, args.attempts,
+                not args.no_objection,
             )
             for path, name, ids, layout_index, width, repeat in jobs
         ]
