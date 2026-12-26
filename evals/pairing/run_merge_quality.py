@@ -61,10 +61,35 @@ import tempfile
 import time
 
 ARMS = [
-    {"name": "w2-noobj", "width": 2, "objection": False},
-    {"name": "w2-obj", "width": 2, "objection": True},
-    {"name": "w4-noobj", "width": 4, "objection": False},
-    {"name": "w4-obj", "width": 4, "objection": True},
+    {"name": "w2-noobj", "width": 2, "objection": False, "offset": 0},
+    {"name": "w2-obj", "width": 2, "objection": True, "offset": 0},
+    {"name": "w4-noobj", "width": 4, "objection": False, "offset": 0},
+    {"name": "w2-tail-obj", "width": 2, "objection": True, "offset": 2},
+    {"name": "w2-tail-noobj", "width": 2, "objection": False, "offset": 2},
+    {"name": "w4-obj", "width": 4, "objection": True, "offset": 0},
+]
+
+# The arms of the clean measurement (§3.2f). The four historical arms are
+# kept in ARMS so the counterbalance covers them too, but these are the
+# pairs the clean measurement asks about.
+#
+# The problem: a width-2 shortlist sees 2 of 4 branches, so it cannot kill
+# all four, so the survivors are never empty — the "answer availability" of
+# width 2 is arithmetic, not a better red team. And the survivors it merges
+# are often branches the red team never looked at. So comparing widths
+# compares "how many branches the red team saw" with "how good the red
+# team is", and they cannot be told apart.
+#
+# The clean measurement holds the width fixed and moves the OFFSET: the
+# same red team, the same branches, the same scores, but a different SET of
+# branches to look at. w2-obj vs w2-tail-obj then measures the red team's
+# judgement of a different set at the same width — if they come out the
+# same, the quality does not depend on which branches it saw.
+CLEAN_PAIRS = [
+    ("w2-obj", "w2-tail-obj"),
+    ("w2-noobj", "w2-tail-noobj"),
+    ("w2-tail-obj", "w4-obj"),
+    ("w2-tail-noobj", "w4-noobj"),
 ]
 
 # Words that carry no meaning for caveat retention.
@@ -202,8 +227,16 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
     ]
     if not arm["objection"]:
         args.append("--no-objection")
+    offset = arm.get("offset", 0)
+    if offset:
+        args.extend(["--shortlist-offset", str(offset)])
 
-    record = {"arm": arm["name"], "width": arm["width"], "objection": arm["objection"]}
+    record = {
+        "arm": arm["name"],
+        "width": arm["width"],
+        "objection": arm["objection"],
+        "offset": offset,
+    }
 
     started = time.time()
     attempts = 0
@@ -243,6 +276,32 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
 
     record["n_killed"] = len([k for k in (payload.get("kills") or []) if k.get("killed")])
     record["kept"] = payload.get("kept") or []
+    record["shortlist"] = payload.get("shortlist") or []
+
+    # The confound, measured directly.
+    #
+    # `shortlist` is the set of branches the red team was shown. `kept` is
+    # what survived and went into the merge. A kept branch outside the
+    # shortlist is a branch the red team never looked at — its survival is
+    # an accident of the ordering, not a judgement.
+    #
+    # `rank` is the position of a branch in the score order (0 = best).
+    rank_of = {sid: i for i, sid in enumerate(
+        [sc["branch_id"] for sc in fixture.get("scores") or []]
+    )}
+    shortlist = set(record["shortlist"])
+    kept = record["kept"]
+    unseen = [b for b in kept if b not in shortlist]
+    record["n_unseen_kept"] = len(unseen)
+    record["unseen_share"] = round(len(unseen) / len(kept), 3) if kept else None
+    record["kill_ranks"] = sorted(
+        rank_of[k["id"]] for k in (payload.get("kills") or [])
+        if k.get("killed") and k.get("id") in rank_of
+    )
+    record["kill_rate_per_candidate"] = (
+        round(record["n_killed"] / len(record["shortlist"]), 3)
+        if record["shortlist"] else None
+    )
     record["kept_empty"] = bool(payload.get("kept_empty")) or not record["kept"]
     record["merge_degraded"] = bool(payload.get("merge_degraded"))
     # `degraded` is the RED TEAM's flag: the reply could not be parsed, so

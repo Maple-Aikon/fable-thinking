@@ -144,11 +144,47 @@ def main(argv: list[str]) -> int:
         tie = sum(1 for d in diffs if d == 0)
         return pos, neg, tie, mcnemar_exact(pos, neg)
 
+    # The confound, measured. `unseen_share` is the share of the merged
+    # branches that the red team never looked at: it survived because the
+    # ordering put it outside the shortlist, not because the red team
+    # cleared it. A width-2 shortlist has two unseen branches waiting by
+    # construction; a width-4 shortlist has none.
+    print("the confound, measured directly: what the red team did and did not see")
+    print("arm             n   shortlist   unseen kept   unseen share   kill rate/cand   ranks killed")
+    for arm in arms:
+        arm_rows = list(by_arm[arm].values())
+        if not arm_rows:
+            continue
+        n = len(arm_rows)
+        widths = [len(r.get("shortlist") or []) for r in arm_rows]
+        unseen = [r.get("n_unseen_kept") or 0 for r in arm_rows]
+        shares = [r.get("unseen_share") for r in arm_rows]
+        shares = [x for x in shares if x is not None]
+        rates = [r.get("kill_rate_per_candidate") for r in arm_rows]
+        rates = [x for x in rates if x is not None]
+        rank_hist: dict[int, int] = defaultdict(int)
+        for r in arm_rows:
+            for rank in r.get("kill_ranks") or []:
+                rank_hist[rank] += 1
+        hist = " ".join(
+            f"r{k}:{rank_hist[k]}" for k in sorted(rank_hist)
+        ) or "-"
+        print(
+            f"{arm:<14} {n:>3}  {median(widths):>8.1f}  {sum(unseen)/n:>11.2f}  "
+            f"{(sum(shares)/len(shares) if shares else 0):>12.3f}  "
+            f"{(sum(rates)/len(rates) if rates else 0):>13.3f}   {hist}"
+        )
+    print()
+
     comparisons = [
         ("w4-noobj", "w2-noobj", "width, no objection"),
         ("w4-obj", "w2-obj", "width, with objection"),
         ("w2-obj", "w2-noobj", "objection, narrow shortlist"),
         ("w4-obj", "w4-noobj", "objection, wide shortlist"),
+        ("w2-tail-obj", "w2-obj", "offset, same width, objection"),
+        ("w2-tail-noobj", "w2-noobj", "offset, same width, no objection"),
+        ("w4-obj", "w2-tail-obj", "width at the tail offset"),
+        ("w4-noobj", "w2-tail-noobj", "width at the tail offset"),
     ]
     results = []
     for a, b, label in comparisons:
