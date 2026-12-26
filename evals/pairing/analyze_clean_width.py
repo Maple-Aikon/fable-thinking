@@ -59,6 +59,19 @@ import random
 import statistics
 
 
+def bootstrap_ci(values, rounds=10000, seed=7):
+    """Percentile bootstrap CI over the independent units (fixtures)."""
+    if len(values) < 2:
+        return float("nan"), float("nan")
+    rng = random.Random(seed)
+    means = []
+    for _ in range(rounds):
+        means.append(statistics.mean(
+            [rng.choice(values) for _ in values]))
+    means.sort()
+    return means[int(0.025 * rounds)], means[int(0.975 * rounds)]
+
+
 def wilson(successes, total, z=1.96):
     """Wilson score interval for a proportion."""
     if total == 0:
@@ -216,6 +229,14 @@ def per_branch_showings(rows):
                 "order": tuple(row["shown"]),
                 "slot": slot,
                 "repeat": row.get("repeat"),
+                # SURVIVAL coding: 1 = the branch survived, 0 = it was
+                # killed. Every statistic computed from this field is
+                # invariant under flipping the coding (a variance
+                # split, a max-min spread, a flip rate), so the choice
+                # does not change any number - but it DOES change the
+                # sign of a signed difference, so the direction-sensitive
+                # measurements below compute the kill rate directly from
+                # `killed_ids` instead of reading this field.
                 "verdict": 0 if branch in killed else 1,
             })
     return showings
@@ -314,7 +335,11 @@ def permutation_p(showings, rounds=2000, seed=2026, structured=False):
             rng.shuffle(shuffled)
         if share(shuffled) >= observed:
             hits += 1
-    return observed, hits / rounds
+    # A Monte Carlo p-value cannot be 0: with R rounds the smallest
+    # reportable value is 1/(R+1). Report it as "p < 1/(R+1)" instead
+    # of "0.0000", which reads as proof and is not what was measured.
+    p = (hits + 1) / (rounds + 1)
+    return observed, p
 
 
 def classify(a, b):
@@ -359,12 +384,14 @@ def branch_property(rows, width=2):
     print("  within-branch (the company)         : %.4f  (%.1f%%)" % (
         split["ss_within"], 100 * split["share_within"]))
     observed, p = permutation_p(showings)
-    print("  permutation test (unstructured) on the between-branch share: p = %.4f" % p)
+    print("  permutation test (unstructured) on the between-branch share:")
+    print("    p < %.5f  (%d rounds; a Monte Carlo p cannot be 0)" % (
+        1 / (2000 + 1), 2000))
     _, ps = permutation_p(showings, structured=True)
     print("  permutation test (STRUCTURED: branch labels permuted within each")
-    print("  fixture, so the fixture blocks survive): p = %.4f" % ps)
+    print("  fixture, so the fixture blocks survive): p < %.5f" % (1 / (2000 + 1)))
     print()
-    if p < 0.05:
+    if ps < 0.05:
         print("  => the branch DOES carry a property: the verdict is not only a")
         print("     reaction to the company it keeps. Context dominates the")
         print("     variance, but it does not cancel the branch.")
@@ -397,7 +424,7 @@ def branch_property(rows, width=2):
     return split
 
 
-def width_shift(rows):
+def width_shift(rows, fixtures=None):
     """Does the width move the verdict about a branch held fixed?
 
     Same branch, shown in a cell of 2 and in a cell of 4. This is the
@@ -444,6 +471,63 @@ def width_shift(rows):
     print("  distinct branch orders per fixture:")
     print("    cell width 2: %s" % sorted(set(narrow_orders.values())))
     print("    cell width 4: %s" % sorted(set(wide_orders.values())))
+
+    # ORDER CONFOUND. If the two cells do not use the same order policy,
+    # the width effect is confounded with the order effect and cannot be
+    # read as a width effect. The production cell shows the branches in
+    # score order; a synthetic width-2 cell usually enumerates pairs in
+    # an arbitrary order. Checked against the fixture score order.
+    if fixtures:
+        def is_score_order(subset):
+            hit = miss = 0
+            for row in subset:
+                fixture = fixtures.get(row["fixture"])
+                if not fixture:
+                    continue
+                order = score_order(fixture)
+                shown = list(row["shown"])
+                if shown == order[:len(shown)]:
+                    hit += 1
+                else:
+                    miss += 1
+            return hit, miss
+        nh, nm = is_score_order(narrow)
+        wh, wm = is_score_order(wide)
+        print("  order policy vs the fixture score order:")
+        print("    cell width 2: %d runs in score order, %d in another order" % (nh, nm))
+        print("    cell width 4: %d runs in score order, %d in another order" % (wh, wm))
+        if nm and not wm:
+            print("    => CONFOUNDED: the width-2 cell uses an arbitrary order")
+            print("       while the width-4 cell uses the production order. The")
+            print("       width effect below also carries the order effect.")
+
+    # POSITION EFFECT, measured the way it has to be measured: the same
+    # fixture, the same branch, the same partner, with only the two
+    # positions swapped. Anything else confounds position with the
+    # companion or with the model noise.
+    def position_effect(subset):
+        seen = collections.defaultdict(dict)
+        for row in subset:
+            killed = set(row["killed_ids"])
+            for slot, branch in enumerate(row["shown"]):
+                key = (row["fixture"], frozenset(row["shown"]), branch)
+                seen[key][slot] = 1 if branch in killed else 0
+        per_fixture = collections.defaultdict(list)
+        for (fixture, _pair, branch), by_slot in seen.items():
+            if 0 in by_slot and 1 in by_slot:
+                per_fixture[fixture].append(by_slot[0] - by_slot[1])
+        return per_fixture
+
+    pos_fx = position_effect(narrow)
+    if pos_fx:
+        vals = [statistics.mean(v) for v in pos_fx.values()]
+        print("  position effect (same fixture+branch+partner, position swapped):")
+        for fixture in sorted(pos_fx):
+            print("    %-24s %+.3f" % (fixture, statistics.mean(pos_fx[fixture])))
+        print("    fixture-level mean %+.3f  (positive = the branch shown FIRST"
+              " is killed more often)" % statistics.mean(vals))
+        lo, hi = bootstrap_ci(vals)
+        print("    bootstrap 95%% CI over the 8 fixtures: [%+.3f, %+.3f]" % (lo, hi))
 
     # The order effect, measured inside the narrow cell where the orders
     # ARE balanced. If this is larger than the width effect, the width
@@ -530,6 +614,104 @@ def width_shift(rows):
               % (sign_test_p(more, fewer), statistics.mean(shifts)))
         print()
 
+    # The POSITION-MATCHED comparison: the same branch, at the same slot
+    # in the prompt, judged in the narrow cell and in the wide cell. This
+    # is the only comparison that holds both the branch and the position
+    # fixed - the aggregate comparison above lets the width cell also
+    # change the position, and the position carries its own effect.
+    narrow_pos = collections.defaultdict(list)
+    for row in narrow:
+        killed = set(row["killed_ids"])
+        for slot, branch in enumerate(row["shown"]):
+            narrow_pos[(row["fixture"], branch, slot)].append(
+                1 if branch in killed else 0)
+    wide_pos = {}
+    for row in wide:
+        killed = set(row["killed_ids"])
+        for slot, branch in enumerate(row["shown"]):
+            wide_pos[(row["fixture"], branch)] = slot
+
+    matched = collections.defaultdict(list)
+    for (fixture, branch), slot in wide_pos.items():
+        vals = narrow_pos.get((fixture, branch, slot))
+        if not vals:
+            continue
+        wide_vals = [1 if branch in set(r["killed_ids"]) else 0
+                     for r in wide if branch in r["shown"]]
+        if not wide_vals:
+            continue
+        matched[fixture].append(
+            statistics.mean(wide_vals) - statistics.mean(vals))
+    if matched:
+        mvals = [statistics.mean(v) for v in matched.values()]
+        mpos = sum(1 for v in mvals if v > 0)
+        mneg = sum(1 for v in mvals if v < 0)
+        lo, hi = bootstrap_ci(mvals)
+        print("  position-matched (same branch, same slot, width 2 vs width 4):")
+        for fixture in sorted(matched):
+            print("    %-24s %+.3f" % (fixture, statistics.mean(matched[fixture])))
+        print("    fixture-level mean %+.3f, width 4 kills more in %d/%d, fewer"
+              " in %d, exact two-sided p = %.4f" % (
+                  statistics.mean(mvals), mpos, len(mvals), mneg,
+                  sign_test_p(mpos, mneg)))
+        print("    bootstrap 95%% CI over the 8 fixtures: [%+.3f, %+.3f]" % (lo, hi))
+        print()
+
+    # LIKE-FOR-LIKE: restrict BOTH cells to runs that used the same order
+    # policy (the fixture score order, i.e. what production does). This
+    # removes the order confound entirely. It costs sample size, so the
+    # result is reported as the cleanest estimate, not the largest.
+    if fixtures:
+        def in_score_order(subset):
+            out = []
+            for row in subset:
+                fixture = fixtures.get(row["fixture"])
+                if not fixture:
+                    continue
+                order = score_order(fixture)
+                shown = list(row["shown"])
+                if shown == order[:len(shown)]:
+                    out.append(row)
+            return out
+        n2 = in_score_order(narrow)
+        n4 = in_score_order(wide)
+        if n2 and n4:
+            def per_fixture_rate(subset):
+                acc = collections.defaultdict(list)
+                for row in subset:
+                    killed = set(row["killed_ids"])
+                    for branch in row["shown"]:
+                        acc[row["fixture"]].append(
+                            1 if branch in killed else 0)
+                return {f: statistics.mean(v) for f, v in acc.items()}
+            l2 = per_fixture_rate(n2)
+            l4 = per_fixture_rate(n4)
+            common = sorted(set(l2) & set(l4))
+            deltas = [l4[f] - l2[f] for f in common]
+            if deltas:
+                lpos = sum(1 for v in deltas if v > 0)
+                lneg = sum(1 for v in deltas if v < 0)
+                lo2, hi2 = bootstrap_ci(deltas)
+                print("  LIKE-FOR-LIKE (both cells restricted to the production order):")
+                print("    cell width 2: %d runs, kill-rate/candidate %.3f" % (
+                    len(n2),
+                    statistics.mean([1 if b in set(r["killed_ids"]) else 0
+                                     for r in n2 for b in r["shown"]])))
+                print("    cell width 4: %d runs, kill-rate/candidate %.3f" % (
+                    len(n4),
+                    statistics.mean([1 if b in set(r["killed_ids"]) else 0
+                                     for r in n4 for b in r["shown"]])))
+                for fixture in common:
+                    print("      %-24s w2 %.3f -> w4 %.3f   %+.3f" % (
+                        fixture, l2[fixture], l4[fixture],
+                        l4[fixture] - l2[fixture]))
+                print("    fixture-level mean %+.3f, width 4 kills more in %d/%d,"
+                      " fewer in %d, exact two-sided p = %.4f" % (
+                          statistics.mean(deltas), lpos, len(deltas), lneg,
+                          sign_test_p(lpos, lneg)))
+                print("    bootstrap 95%% CI over the fixtures: [%+.3f, %+.3f]" % (lo2, hi2))
+                print()
+
     a = per_branch(narrow)
     b = per_branch(wide)
     keys = sorted(set(a) & set(b))
@@ -612,7 +794,7 @@ def main():
     if args.decision:
         decisions = load(args.decision)
         branch_property(decisions)
-        width_shift(decisions)
+        width_shift(decisions, fixtures)
 
 
 if __name__ == "__main__":
