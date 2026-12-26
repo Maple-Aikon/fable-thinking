@@ -379,6 +379,8 @@ def main():
     ap.add_argument("--judge-attempts", type=int, default=4,
                     help="how often the judge is retried when its reply is unusable")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the cells already in --out and run only the missing ones")
     args = ap.parse_args()
 
     GOOT_BIN = os.path.abspath(args.goot)
@@ -394,12 +396,37 @@ def main():
                 for repeat in range(args.repeats):
                     jobs.append((path, fixture, list(order[:width]), layout_index, width, repeat))
 
+    done = set()
+    if args.resume and os.path.exists(args.out):
+        # A cell is identified by what it asked, not by its index: the
+        # fixture, the layout, the width, the repeat.  A cell that is
+        # already on disk is not asked again.
+        for line in open(args.out, "r", encoding="utf-8"):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if row.get("error"):
+                continue
+            done.add((row.get("fixture"), row.get("layout"), row.get("width"),
+                      row.get("repeat")))
+        if done:
+            jobs = [j for j in jobs
+                    if (os.path.basename(os.path.dirname(j[0])), j[3], j[4], j[5])
+                    not in done]
+        print("resume: {} cells already done, {} left".format(len(done), len(jobs)),
+              flush=True)
+
     print("jobs: {}".format(len(jobs)), flush=True)
     results = []
     errors = 0
     # The rows are written as they arrive. A batch that is killed
     # halfway still leaves every cell it finished on disk.
-    with open(args.out, "w", encoding="utf-8") as handle:
+    mode = "a" if (args.resume and os.path.exists(args.out)) else "w"
+    with open(args.out, mode, encoding="utf-8") as handle:
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.parallel) as pool:
             futures = [pool.submit(run_cell, *job, args) for job in jobs]
             for index, future in enumerate(concurrent.futures.as_completed(futures), 1):
