@@ -712,6 +712,74 @@ def width_shift(rows, fixtures=None):
                 print("    bootstrap 95%% CI over the fixtures: [%+.3f, %+.3f]" % (lo2, hi2))
                 print()
 
+    # STRICTEST comparison: hold the BRANCH SET fixed as well. The
+    # narrow cell shows the top two branches; take exactly those two
+    # branches out of the wide cell and compare. Same branches, same
+    # order, same position - the only difference left is that two more
+    # competitors were in the prompt.
+    if fixtures:
+        def rank_of(row, branch):
+            fixture = fixtures.get(row["fixture"])
+            if not fixture:
+                return None
+            order = score_order(fixture)
+            return order.index(branch) if branch in order else None
+
+        def rate_by_rank(subset, ranks):
+            acc = collections.defaultdict(list)
+            for row in subset:
+                killed = set(row["killed_ids"])
+                for branch in row["shown"]:
+                    rk = rank_of(row, branch)
+                    if rk in ranks:
+                        acc[row["fixture"]].append(
+                            1 if branch in killed else 0)
+            return {f: statistics.mean(v) for f, v in acc.items()}
+
+        narrow_top = in_score_order(narrow)
+        s2 = rate_by_rank(narrow_top, {0, 1})
+        s4 = rate_by_rank(wide, {0, 1})
+        common = sorted(set(s2) & set(s4))
+        deltas = [s4[f] - s2[f] for f in common]
+        if deltas:
+            spos = sum(1 for v in deltas if v > 0)
+            sneg = sum(1 for v in deltas if v < 0)
+            slo, shi = bootstrap_ci(deltas)
+            print("  STRICTEST (the SAME two branches, same order, width 2 vs width 4):")
+            for fixture in common:
+                print("      %-24s w2 %.3f -> w4 %.3f   %+.3f" % (
+                    fixture, s2[fixture], s4[fixture],
+                    s4[fixture] - s2[fixture]))
+            print("    fixture-level mean %+.3f, width 4 kills more in %d/%d,"
+                  " fewer in %d, exact two-sided p = %.4f" % (
+                      statistics.mean(deltas), spos, len(deltas), sneg,
+                      sign_test_p(spos, sneg)))
+            print("    bootstrap 95%% CI over the fixtures: [%+.3f, %+.3f]" % (slo, shi))
+            print()
+
+        # Does the red team kill the WORSE branches more? Inside one wide
+        # cell, compare the top two branches with the bottom two. If the
+        # width effect were the red team "knowing which branch is worse",
+        # the bottom two would die more. Same run, same order, no width
+        # change at all.
+        top2 = rate_by_rank(wide, {0, 1})
+        bottom2 = rate_by_rank(wide, {2, 3})
+        both = sorted(set(top2) & set(bottom2))
+        if both:
+            deltas = [bottom2[f] - top2[f] for f in both]
+            cpos = sum(1 for v in deltas if v > 0)
+            cneg = sum(1 for v in deltas if v < 0)
+            print("  inside the width-4 cell: do the WORSE branches die more?")
+            for fixture in both:
+                print("      %-24s top2 %.3f  bottom2 %.3f   %+.3f" % (
+                    fixture, top2[fixture], bottom2[fixture],
+                    bottom2[fixture] - top2[fixture]))
+            print("    fixture-level mean %+.3f, bottom killed more in %d/%d,"
+                  " fewer in %d, exact two-sided p = %.4f" % (
+                      statistics.mean(deltas), cpos, len(deltas), cneg,
+                      sign_test_p(cpos, cneg)))
+            print()
+
     a = per_branch(narrow)
     b = per_branch(wide)
     keys = sorted(set(a) & set(b))
