@@ -52,3 +52,27 @@ exact sign p = 0.0703
 mean delta = 2.5 points
 (delta near zero = the red team kills almost indiscriminately by score;
  delta large and positive = it protects the strong branches)
+
+=== kill rate by SHORTLIST rank, split by width ===
+this is the discrimination curve: a red team that knows which branch
+is strong kills the strong branch less often than the weak one.
+  width=2: r0=0.27(128)  r1=0.33(128)  r2=  -    r3=  -  
+  width=3: r0=0.39(128)  r1=0.43(128)  r2=0.51(128)  r3=  -  
+  width=4: r0=0.55(128)  r1=0.62(128)  r2=0.62(128)  r3=0.73(128)
+
+=== strong half vs weak half of the shortlist ===
+delta = kill-rate(strong half) - kill-rate(weak half)
+delta > 0 = it protects the strong branches; delta < 0 = the strong
+half dies just as often as the weak one.
+  width=2: mean delta = -0.062  (2/8 fixtures with delta > 0, exact p = 0.2891)
+  width=3: mean delta = -0.078  (3/8 fixtures with delta > 0, exact p = 0.7266)
+  width=4: mean delta = -0.090  (3/8 fixtures with delta > 0, exact p = 0.7266)
+
+=== position bias: kill rate by index in the prompt ===
+the ladder rotates 8 layouts, so a position effect should cancel out
+if the rotation does its job.
+  pos0: 0.526  (n=384)
+  pos1: 0.432  (n=384)
+  pos2: 0.488  (n=256)
+  pos3: 0.578  (n=128)
+  pos0 kill < pos1 kill: 1/2 fixtures (ties 1) exact p = 1.0000

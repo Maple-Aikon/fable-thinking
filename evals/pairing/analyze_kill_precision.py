@@ -94,6 +94,14 @@ def main(argv):
                                                 "n": collections.Counter()})
     kept_scores = collections.defaultdict(list)
     killed_scores = collections.defaultdict(list)
+    # by width: kill count and exposure count, by shortlist rank
+    wid_stat = collections.defaultdict(lambda: {"kill": collections.Counter(),
+                                                "n": collections.Counter()})
+    # per (fixture, width): strong-half and weak-half kill counts
+    half_stat = {}
+    # per fixture: kill count by index in the prompt (position bias)
+    pos_stat = collections.defaultdict(lambda: {"kill": collections.Counter(),
+                                                "n": collections.Counter()})
 
     for r in ok:
         name = r["fixture"]
@@ -110,13 +118,40 @@ def main(argv):
         # position within the shortlist, best first
         short_order = sorted(shown, key=lambda b: -sc[b])
         short_rank = {b: i for i, b in enumerate(short_order)}
+        width = r.get("width")
         for b in shown:
             by_abs[name]["n"][abs_rank[b]] += 1
             by_short[name]["n"][short_rank[b]] += 1
+            wid_stat[width]["n"][short_rank[b]] += 1
             if b in killed:
                 by_abs[name]["kill"][abs_rank[b]] += 1
                 by_short[name]["kill"][short_rank[b]] += 1
+                wid_stat[width]["kill"][short_rank[b]] += 1
                 killed_scores[name].append(sc[b])
+
+        # strong half vs weak half of the shortlist
+        half = len(short_order) // 2
+        nk = kk = nb = kb = 0
+        for i, b in enumerate(short_order):
+            if i < half:
+                nk += 1
+                kk += 1 if b in killed else 0
+            else:
+                nb += 1
+                kb += 1 if b in killed else 0
+        key = (name, width)
+        if key in half_stat:
+            prev = half_stat[key]
+            half_stat[key] = (prev[0] + nk, prev[1] + kk,
+                              prev[2] + nb, prev[3] + kb)
+        else:
+            half_stat[key] = (nk, kk, nb, kb)
+
+        # position in the prompt
+        for idx, b in enumerate(shown):
+            pos_stat[name]["n"][idx] += 1
+            if b in killed:
+                pos_stat[name]["kill"][idx] += 1
             else:
                 kept_scores[name].append(sc[b])
 
@@ -198,6 +233,80 @@ def main(argv):
         print("(delta near zero = the red team kills almost indiscriminately "
               "by score;")
         print(" delta large and positive = it protects the strong branches)")
+
+    print()
+    print("=== kill rate by SHORTLIST rank, split by width ===")
+    print("this is the discrimination curve: a red team that knows which "
+          "branch")
+    print("is strong kills the strong branch less often than the weak one.")
+    widths = sorted({t.get("width") for t in ok if t.get("width")})
+    max_rank = 0
+    for t in ok:
+        if t.get("width") in widths:
+            max_rank = max(max_rank, len(t.get("shown") or []))
+    for w in widths:
+        cells = []
+        for rank in range(max_rank):
+            n = wid_stat[w]["n"].get(rank, 0)
+            k = wid_stat[w]["kill"].get(rank, 0)
+            cells.append("r{}={:.2f}({})".format(rank, k / n, n) if n
+                         else "r{}=  -  ".format(rank))
+        print("  width={}: {}".format(w, "  ".join(cells)))
+
+    print()
+    print("=== strong half vs weak half of the shortlist ===")
+    print("delta = kill-rate(strong half) - kill-rate(weak half)")
+    print("delta > 0 = it protects the strong branches; delta < 0 = the "
+          "strong")
+    print("half dies just as often as the weak one.")
+    half_by_width = {}
+    for w in widths:
+        deltas_w = []
+        for name in fixtures:
+            d = half_stat.get((name, w))
+            if d is None:
+                continue
+            nk, kk, nb, kb = d
+            if nk == 0 or nb == 0:
+                continue
+            deltas_w.append(kk / nk - kb / nb)
+        if deltas_w:
+            half_by_width[w] = deltas_w
+            wins = sum(1 for x in deltas_w if x > 0)
+            print("  width={}: mean delta = {:+.3f}  ({}/{} fixtures with "
+                  "delta > 0, exact p = {:.4f})".format(
+                      w, statistics.mean(deltas_w), wins, len(deltas_w),
+                      exact_sign_p(wins, len(deltas_w))))
+
+    print()
+    print("=== position bias: kill rate by index in the prompt ===")
+    print("the ladder rotates 8 layouts, so a position effect should "
+          "cancel out")
+    print("if the rotation does its job.")
+    pos_fixtures = sorted({name for name in fixtures
+                           if pos_stat[name]["n"].get(0, 0) > 0})
+    for idx in sorted({i for name in fixtures
+                       for i in pos_stat[name]["n"]}):
+        n = sum(pos_stat[name]["n"].get(idx, 0) for name in fixtures)
+        k = sum(pos_stat[name]["kill"].get(idx, 0) for name in fixtures)
+        if n:
+            print("  pos{}: {:.3f}  (n={})".format(idx, k / n, n))
+    wins = ties = 0
+    for name in pos_fixtures:
+        n0 = pos_stat[name]["n"].get(0, 0)
+        n1 = pos_stat[name]["n"].get(1, 0)
+        if n0 == 0 or n1 == 0:
+            continue
+        a = pos_stat[name]["kill"].get(0, 0) / n0
+        b = pos_stat[name]["kill"].get(1, 0) / n1
+        if a < b:
+            wins += 1
+        elif a == b:
+            ties += 1
+    n = wins + ties
+    if n:
+        print("  pos0 kill < pos1 kill: {}/{} fixtures (ties {}) exact "
+              "p = {:.4f}".format(wins, n, ties, exact_sign_p(wins, n)))
 
     return 0
 
