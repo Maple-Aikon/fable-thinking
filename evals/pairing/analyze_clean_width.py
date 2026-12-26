@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Analysis of the CLEAN width measurement (§3.2f).
+
+What this measures
+------------------
+§3.2e concluded that the "width effect" in the earlier tables mixed two
+things: (a) how many branches the red team is allowed to kill, and (b)
+whether the red team picks the RIGHT branch. The earlier tables could
+not separate them. This script measures, on the same raw logs:
+
+  arm table (§3.2f.1)  what each width/arm actually produced, including
+                        the design trap that was measured directly.
+  branch property      is the red team's verdict a property of the BRANCH,
+                        or only of the company it keeps? (variance split)
+  width shift          does the width move the verdict about a branch that
+                        is held fixed? (what production actually asks)
+
+Two denominators, kept apart on purpose
+---------------------------------------
+The judge can degrade to a heuristic scorer while the red team and the
+merge still ran fine. Those runs are NOT junk: their red-team behaviour
+and their merge output are valid observations. So this script uses two
+denominators and never mixes them inside one column:
+
+  * merge-level facts (which branches were killed, which were merged,
+    how much of the merge the red team never saw) use EVERY run that
+    produced a merge.
+  * rubric-level facts (the score of the merged answer) use only the
+    runs the judge could actually score.
+
+The design trap this script exists to document
+-----------------------------------------------
+The `w2-tail` arm (width 2, offset 2) is NOT a valid way to change WHICH
+branches the red team sees while holding the width fixed. `prune()` walks
+the whole score list and promotes the next surviving branch, so the
+branches the red team did NOT see (ranks 1-2) can never be killed and are
+always promoted back into the merge. The red team's opinion therefore
+cannot reach the output at all. The arm table prints the measured proof:
+in every run of `w2-tail`, the merged branches are ranks 1-2.
+
+Usage
+-----
+    python3 evals/pairing/analyze_clean_width.py <merge-quality.jsonl> \
+            [--decision <raw.jsonl>] [--fixtures <dir of fixture dirs>]
+
+`merge-quality.jsonl` is the raw log of run_merge_quality.py; the
+optional second argument is the raw log of the decision-quality batch.
+Both are needed for the branch-property and width-shift numbers: the
+decision batch is the one that shows the red team a NAMED set of branches
+at a fixed width.
+"""
+
+import argparse
+import collections
+import json
+import math
+import os
+import random
+import statistics
+
+
+def wilson(successes, total, z=1.96):
+    """Wilson score interval for a proportion."""
+    if total == 0:
+        return (0.0, 0.0)
+    p = successes / total
+    d = 1 + z * z / total
+    centre = (p + z * z / (2 * total)) / d
+    half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / d
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def sign_test_p(pos, neg):
+    """Exact two-sided sign test on the discordant pairs."""
+    n = pos + neg
+    if n == 0:
+        return 1.0
+    k = min(pos, neg)
+    tail = sum(math.comb(n, i) for i in range(k + 1))
+    return min(1.0, 2 * tail / (2 ** n))
+
+
+def load(path):
+    rows = []
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def has_merge(row):
+    """A run that produced a merge. The red team and the merge still ran."""
+    return row.get("merged_ids") is not None and row.get("shortlist") is not None
+
+
+def has_judgement(row):
+    """A run the judge could actually score."""
+    return row.get("rubric_total") is not None
+
+
+def has_showing(row):
+    """A run where the red team was shown a named set of branches."""
+    return bool(row.get("shown")) and row.get("killed_ids") is not None
+
+
+def score_order(fixture):
+    """The branch ids in score order, best first.
+
+    The branch ids are NOT the ranks: a fixture's own score list decides
+    which branch is rank 1. Reading the order out of the fixture is the
+    only way to talk about "the branches the red team did not see".
+    """
+    scores = fixture.get("scores") or []
+    return [s["branch_id"] for s in scores]
+
+
+def arm_table(rows):
+    """Per-arm summary, every merge-level fact over every run of the arm."""
+    by_arm = collections.defaultdict(list)
+    for row in rows:
+        if not has_merge(row):
+            continue
+        by_arm[row["arm"]].append(row)
+
+    print("arm table — merge-level facts, every run that produced a merge")
+    print()
+    print("arm                n   judged  unseen=killrate  killrate  all-killed  kept_empty")
+    for arm in sorted(by_arm):
+        runs = by_arm[arm]
+        unseen = [r["unseen_share"] for r in runs if r.get("unseen_share") is not None]
+        kill = [r["kill_rate_per_candidate"] for r in runs
+                if r.get("kill_rate_per_candidate") is not None]
+        allkilled = sum(1 for r in runs
+                        if r["n_killed"] == len(r["shortlist"])) / len(runs)
+        empty = sum(1 for r in runs if r.get("kept_empty")) / len(runs)
+        judged = sum(1 for r in runs if has_judgement(r))
+        identical = (len(unseen) == len(kill) and len(kill) > 0
+                     and all(abs(a - b) < 1e-9 for a, b in zip(unseen, kill)))
+        print("%-16s %3d %6d %14s %10.3f %11.3f %12.3f" % (
+            arm, len(runs), judged,
+            "IDENTICAL" if identical else "differs",
+            statistics.mean(kill) if kill else float("nan"),
+            allkilled, empty))
+    print()
+    print("`unseen` and `killrate` are the SAME quantity at width 2, and that is")
+    print("not an accident: prune() walks the whole score list, so a branch the")
+    print("red team killed is replaced by one it never saw, one for one. The")
+    print("share of merged material the red team never saw IS the kill rate.")
+    print("`judged` is a different denominator and is NOT comparable with the")
+    print("other columns: those runs still produced a red team and a merge, but")
+    print("the judge fell back to a heuristic, so no rubric score exists for them.")
+    print()
+
+    print("does the red team's verdict reach the merge?")
+    print()
+    for arm in sorted(by_arm):
+        runs = by_arm[arm]
+        same = sum(1 for r in runs
+                   if sorted(r["merged_ids"]) == sorted(r["shortlist"]))
+        print("  %-16s merged == exactly the branches the red team saw: %d/%d" % (
+            arm, same, len(runs)))
+    print()
+
+
+def tail_arm_trap(rows, fixtures):
+    """The w2-tail arm, measured: the merge never leaves the top two.
+
+    For the tail arm the red team sees the branches at ranks 3-4, so the
+    branches at ranks 1-2 are outside the shortlist. prune() cannot kill
+    a branch the red team never saw, so those two are promoted every
+    single time — whatever the red team decided about ranks 3-4 has no
+    effect on the merge at all.
+    """
+    print("the w2-tail arm, measured")
+    print()
+    by_fixture_arm = collections.defaultdict(list)
+    for row in rows:
+        if not has_merge(row):
+            continue
+        by_fixture_arm[(row["fixture"], row["arm"])].append(row)
+
+    names = sorted(fixtures)
+    tail_arms = sorted(a for a in set(r["arm"] for r in rows) if "tail" in a)
+    for arm in tail_arms:
+        same = 0
+        total = 0
+        for (fixture, a), runs in sorted(by_fixture_arm.items()):
+            if a != arm:
+                continue
+            order = score_order(fixtures[names[fixture]])
+            ranks = sorted(order.index(b) for b in runs[0]["merged_ids"])
+            total += len(runs)
+            if ranks == [0, 1]:
+                same += len(runs)
+        print("  %-16s merged ranks == (1, 2) in %d/%d runs" % (arm, same, total))
+    print()
+    print("The tail arm cannot separate 'which branches the red team saw' from")
+    print("'what the red team decided': the merge is always ranks 1-2, so the")
+    print("red team's opinion never reaches the output. Any rubric comparison")
+    print("involving this arm measures the top-two merge, not the red team.")
+    print()
+
+
+def per_branch_showings(rows):
+    """Every showing of every branch, with the verdict it got."""
+    showings = collections.defaultdict(list)
+    for row in rows:
+        if not has_showing(row) or row.get("degraded"):
+            continue
+        killed = set(row.get("killed_ids") or [])
+        for slot, branch in enumerate(row.get("shown") or []):
+            showings[(row.get("fixture"), branch)].append({
+                "companion": tuple(b for b in row["shown"] if b != branch),
+                "order": tuple(row["shown"]),
+                "slot": slot,
+                "repeat": row.get("repeat"),
+                "verdict": 0 if branch in killed else 1,
+            })
+    return showings
+
+
+def variance_split(showings):
+    """Split the variance of the kill verdict into branch and context.
+
+    Between-branch = the verdict is a property of WHICH branch it is.
+    Within-branch  = the verdict moves when the company changes.
+    """
+    keys = sorted(showings)
+    groups = [[e["verdict"] for e in showings[k]] for k in keys]
+    n = sum(len(g) for g in groups)
+    grand = statistics.mean(x for g in groups for x in g)
+    ss_between = sum(len(g) * (statistics.mean(g) - grand) ** 2 for g in groups)
+    ss_within = sum(sum((x - statistics.mean(g)) ** 2 for x in g) for g in groups)
+    ss_total = sum((x - grand) ** 2 for g in groups for x in g)
+    return {
+        "n": n,
+        "branches": len(groups),
+        "ss_total": ss_total,
+        "ss_between": ss_between,
+        "ss_within": ss_within,
+        "share_between": ss_between / ss_total if ss_total else float("nan"),
+        "share_within": ss_within / ss_total if ss_total else float("nan"),
+    }
+
+
+def permutation_p(showings, rounds=2000, seed=2026):
+    """Permutation test on the between-branch share of the variance."""
+    keys = sorted(showings)
+    groups = [[e["verdict"] for e in showings[k]] for k in keys]
+    sizes = [len(g) for g in groups]
+    labels = [x for g in groups for x in g]
+
+    def share(shuffled):
+        means = []
+        i = 0
+        for size in sizes:
+            means.append(statistics.mean(shuffled[i:i + size]))
+            i += size
+        g = statistics.mean(shuffled)
+        between = sum(s * (m - g) ** 2 for s, m in zip(sizes, means))
+        total = sum((x - g) ** 2 for x in shuffled)
+        return between / total if total else 0.0
+
+    observed = share(labels)
+    rng = random.Random(seed)
+    hits = 0
+    for _ in range(rounds):
+        shuffled = labels[:]
+        rng.shuffle(shuffled)
+        if share(shuffled) >= observed:
+            hits += 1
+    return observed, hits / rounds
+
+
+def classify(a, b):
+    if a["order"] == b["order"]:
+        return "rerun"
+    if set(a["companion"]) == set(b["companion"]):
+        return "order"
+    if a["slot"] == b["slot"]:
+        return "companion"
+    return "mixed"
+
+
+def pair_rates(showings):
+    """How often the red team changed its mind about a branch."""
+    pairs = collections.defaultdict(list)
+    for entries in showings.values():
+        for i in range(len(entries)):
+            for j in range(i + 1, len(entries)):
+                pairs[classify(entries[i], entries[j])].append(
+                    (entries[i]["verdict"], entries[j]["verdict"]))
+    return pairs
+
+
+def branch_property(rows, width=2):
+    """Is the verdict a property of the branch? (the §3.2f.2 question)
+
+    The variance split is taken inside ONE cell width, so that the branch
+    effect is not confounded with the width effect: the same branch is
+    always seen together with the same number of companions.
+    """
+    cell = [r for r in rows if len(r.get("shown") or []) == width]
+    showings = per_branch_showings(cell)
+    split = variance_split(showings)
+
+    print("is the red team's verdict a property of the BRANCH?")
+    print()
+    print("  cell width %d: showings %d over %d branches" % (
+        width, split["n"], split["branches"]))
+    print("  total variance of the kill verdict : %.4f" % split["ss_total"])
+    print("  between-branch (the branch itself)  : %.4f  (%.1f%%)" % (
+        split["ss_between"], 100 * split["share_between"]))
+    print("  within-branch (the company)         : %.4f  (%.1f%%)" % (
+        split["ss_within"], 100 * split["share_within"]))
+    observed, p = permutation_p(showings)
+    print("  permutation test on the between-branch share: p = %.4f" % p)
+    print()
+    if p < 0.05:
+        print("  => the branch DOES carry a property: the verdict is not only a")
+        print("     reaction to the company it keeps. Context dominates the")
+        print("     variance, but it does not cancel the branch.")
+    else:
+        print("  => no evidence that the branch carries a property.")
+    print()
+
+    spreads = []
+    for fixture in sorted(set(k[0] for k in showings)):
+        rates = [statistics.mean(e["verdict"] for e in showings[k])
+                 for k in showings if k[0] == fixture]
+        if len(rates) > 1:
+            spreads.append(max(rates) - min(rates))
+    if spreads:
+        print("  branch kill-rate spread inside one fixture: mean %.3f" % (
+            statistics.mean(spreads)))
+        print()
+
+    pairs = pair_rates(showings)
+    print("  how often the red team changed its mind about a branch:")
+    for kind in ("rerun", "order", "companion", "mixed"):
+        data = pairs.get(kind, [])
+        if not data:
+            continue
+        flips = sum(1 for a, b in data if a != b)
+        lo, hi = wilson(flips, len(data))
+        print("    %-10s %6d pairs  flip-rate %.3f  (Wilson 95%% %.3f-%.3f)" % (
+            kind, len(data), flips / len(data), lo, hi))
+    print()
+    return split
+
+
+def width_shift(rows):
+    """Does the width move the verdict about a branch held fixed?
+
+    Same branch, shown in a cell of 2 and in a cell of 4. This is the
+    measurement production actually cares about: it separates "the red
+    team may kill more" from "the red team judges this branch
+    differently".
+    """
+    print("does the WIDTH move the verdict about a fixed branch?")
+    print()
+    by_width = collections.defaultdict(list)
+    for row in rows:
+        if not has_showing(row) or row.get("degraded"):
+            continue
+        by_width[len(row.get("shown") or [])].append(row)
+
+    if 2 not in by_width or 4 not in by_width:
+        print("  (needs both a width-2 and a width-4 cell)")
+        return
+
+    def per_branch(subset):
+        out = collections.defaultdict(list)
+        for row in subset:
+            killed = set(row.get("killed_ids") or [])
+            for branch in row["shown"]:
+                out[(row["fixture"], branch)].append(
+                    0 if branch in killed else 1)
+        return out
+
+    wide = by_width[4]
+    narrow = by_width[2]
+    narrow_rate = statistics.mean(r["n_killed"] / len(r["shown"]) for r in narrow)
+    wide_rate = statistics.mean(r["n_killed"] / len(r["shown"]) for r in wide)
+    wide_allkilled = sum(1 for r in wide if r["n_killed"] == 4) / len(wide)
+    narrow_allkilled = sum(1 for r in narrow if r["n_killed"] == 2) / len(narrow)
+
+    print("  cell width 2: n=%3d  kill-rate/candidate %.3f  all-killed %.3f" % (
+        len(narrow), narrow_rate, narrow_allkilled))
+    print("  cell width 4: n=%3d  kill-rate/candidate %.3f  all-killed %.3f" % (
+        len(wide), wide_rate, wide_allkilled))
+    print()
+
+    a = per_branch(narrow)
+    b = per_branch(wide)
+    keys = sorted(set(a) & set(b))
+    deltas = []
+    for key in keys:
+        kill_narrow = 1 - statistics.mean(a[key])
+        kill_wide = 1 - statistics.mean(b[key])
+        deltas.append(kill_wide - kill_narrow)
+    pos = sum(1 for d in deltas if d > 0)
+    neg = sum(1 for d in deltas if d < 0)
+    print("  branch level: width 4 kills MORE of the same branch in %d/%d," % (
+        pos, len(deltas)))
+    print("  FEWER in %d, sign test p = %.5f, mean shift %+.3f" % (
+        neg, sign_test_p(pos, neg), statistics.mean(deltas)))
+    print()
+
+    # The wide cells are not all "everything killed", so the comparison is
+    # checked on the fixtures where the wide cell left something alive.
+    wide_cells = collections.defaultdict(list)
+    for row in wide:
+        wide_cells[row["fixture"]].append(row)
+    fair = {f for f, v in wide_cells.items()
+            if not all(r["n_killed"] == 4 for r in v)}
+    if fair:
+        fw = [r for r in wide if r["fixture"] in fair]
+        fn = [r for r in narrow if r["fixture"] in fair]
+        a2 = per_branch(fn)
+        b2 = per_branch(fw)
+        keys2 = sorted(set(a2) & set(b2))
+        deltas2 = []
+        for key in keys2:
+            deltas2.append((1 - statistics.mean(b2[key]))
+                           - (1 - statistics.mean(a2[key])))
+        pos2 = sum(1 for d in deltas2 if d > 0)
+        neg2 = sum(1 for d in deltas2 if d < 0)
+        print("  on the %d fixtures where the wide cell did NOT kill everything:" % len(fair))
+        print("    width 2 kill-rate/candidate %.3f  all-killed %.3f" % (
+            statistics.mean(r["n_killed"] / 2 for r in fn),
+            sum(1 for r in fn if r["n_killed"] == 2) / len(fn)))
+        print("    width 4 kill-rate/candidate %.3f  all-killed %.3f" % (
+            statistics.mean(r["n_killed"] / 4 for r in fw),
+            sum(1 for r in fw if r["n_killed"] == 4) / len(fw)))
+        print("    branch level: width 4 kills more in %d/%d, fewer in %d, p = %.4f, mean %+.3f" % (
+            pos2, len(deltas2), neg2, sign_test_p(pos2, neg2),
+            statistics.mean(deltas2)))
+    print()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("merge_quality")
+    parser.add_argument("--decision", default=None)
+    parser.add_argument("--fixtures", default=None,
+                        help="directory holding one directory per fixture")
+    args = parser.parse_args()
+
+    rows = load(args.merge_quality)
+
+    fixtures = {}
+    if args.fixtures:
+        for name in sorted(os.listdir(args.fixtures)):
+            path = os.path.join(args.fixtures, name, "solve.json")
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as handle:
+                    fixtures[name] = json.load(handle)
+
+    arm_table(rows)
+    if fixtures:
+        tail_arm_trap(rows, fixtures)
+
+    if args.decision:
+        decisions = load(args.decision)
+        branch_property(decisions)
+        width_shift(decisions)
+
+
+if __name__ == "__main__":
+    main()
