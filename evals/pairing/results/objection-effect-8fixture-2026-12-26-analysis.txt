@@ -1,0 +1,33 @@
+=== arms ===
+  obj    rows=192 usable=192
+  noobj  rows=192 usable=192
+
+=== (1) does the objection change the decision? ===
+  paired cells: 192
+  mean Δ n_killed (noobj − obj) = -0.276
+  noobj kills more: 30  less: 61  same: 101
+  survivor set differs: 98/192 cells
+    width=2: n=64 mean Δ=-0.172 | obj mean n_killed=0.39 noobj=0.22
+    width=3: n=64 mean Δ=-0.391 | obj mean n_killed=0.80 noobj=0.41
+    width=4: n=64 mean Δ=-0.266 | obj mean n_killed=0.81 noobj=0.55
+
+=== (2) does the objection change the grade? ===
+  (kill-precision: rank0 = strongest branch the red team saw)
+  obj    rank0 killed less than rank2: 5/5 fixtures (ties 0) exact p = 0.0625
+         width=2: r0=0.16(64)  r1=0.23(64)
+         width=3: r0=0.23(64)  r1=0.25(64)  r2=0.31(64)
+         width=4: r0=0.11(64)  r1=0.17(64)  r2=0.19(64)  r3=0.34(64)
+  noobj  rank0 killed less than rank2: 5/5 fixtures (ties 0) exact p = 0.0625
+         width=2: r0=0.09(64)  r1=0.12(64)
+         width=3: r0=0.17(64)  r1=0.09(64)  r2=0.14(64)
+         width=4: r0=0.11(64)  r1=0.14(64)  r2=0.14(64)  r3=0.16(64)
+
+=== (3) is the width effect the same in both arms? ===
+  obj    all-killed rate by width:
+         width=2: 0.047  (n=64)
+         width=3: 0.031  (n=64)
+         width=4: 0.031  (n=64)
+  noobj  all-killed rate by width:
+         width=2: 0.031  (n=64)
+         width=3: 0.000  (n=64)
+         width=4: 0.000  (n=64)
