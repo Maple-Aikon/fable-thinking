@@ -1,0 +1,41 @@
+width ladder analysis
+source: /tmp/ab/wl/raw.jsonl
+rows: 576 (usable 576 , failed 0)
+
+kill rate per width (share of shown branches the red team killed)
+width    cells     kills     shown   kill/cand all-killed     empty
+2          192       183       384       0.477      25.0%     25.0%
+3          192       412       576       0.715      56.8%     56.8%
+4          192       552       768       0.719      62.5%     62.5%
+
+dose response: kill rate per candidate, by width, per fixture
+fixture                     w2      w3      w4       w4-w2
+cache-stampede-r0        0.250   0.306   0.302      +0.052
+cold-start-r0            0.771   0.917   0.979      +0.208
+db-replica-lag-r0        0.417   0.833   0.823      +0.406
+disk-fill-r0             0.479   0.639   0.698      +0.219
+etl-overrun-r0           0.562   0.750   0.604      +0.042
+flaky-test-r0            0.500   0.653   0.750      +0.250
+memory-leak-r0           0.250   0.736   0.781      +0.531
+queue-backlog-r0         0.583   0.889   0.812      +0.229
+
+w4 - w2, per fixture: mean +0.242, 95% CI [+0.137, +0.352]
+  sign test: 8 up / 0 down / 0 equal, exact p = 0.0078
+
+layout effect: is the order of the branches still moving the answer?
+the balance should make this flat
+  width 2: layout kill rate mean 0.477, sd 0.097, range 0.271
+  width 3: layout kill rate mean 0.715, sd 0.025, range 0.069
+  width 4: layout kill rate mean 0.719, sd 0.066, range 0.198
+
+does the red team kill the WEAKER branches?
+(within a width-4 cell: the branches in the top half of the order
+ against the branches in the bottom half)
+  cells: 192
+  mean kill rate, top half 0.721 vs bottom half 0.716
+  difference (bottom - top): mean -0.005, 95% CI [-0.036, +0.026]
+  sign test: 18 up / 20 down / 154 equal, exact p = 0.8714
+
+model that answered each cell:
+   576  curl:gemini/gemini-3.5-flash-lite
+
