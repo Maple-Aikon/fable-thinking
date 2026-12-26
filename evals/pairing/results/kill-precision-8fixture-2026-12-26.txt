@@ -1,0 +1,54 @@
+turns: 384 total, 384 usable, 0 errors
+
+=== kill rate by ABSOLUTE rank (0 = strongest branch of the fixture) ===
+fixture              r0  r1  r2  r3  r4  r5
+cache-stampede-r0    0.00  0.19  0.19  0.89    -     - 
+cold-start-r0        0.86  0.69  0.58  0.89    -     - 
+db-replica-lag-r0    0.42  0.47  0.75  0.50    -     - 
+disk-fill-r0         0.47  0.39  0.47  0.58    -     - 
+etl-overrun-r0       0.42  0.58  0.42  0.53    -     - 
+flaky-test-r0        0.42  0.39  0.44  0.42    -     - 
+memory-leak-r0       0.19  0.61  0.19  0.44    -     - 
+queue-backlog-r0     0.53  0.56  0.72  0.53    -     - 
+
+=== kill rate by SHORTLIST rank (0 = strongest the red team saw) ===
+fixture              r0  r1  r2  r3  r4  r5
+cache-stampede-r0    0.08  0.19  0.53  1.00    -     - 
+cold-start-r0        0.71  0.71  0.78  1.00    -     - 
+db-replica-lag-r0    0.40  0.52  0.59  0.88    -     - 
+disk-fill-r0         0.42  0.35  0.66  0.69    -     - 
+etl-overrun-r0       0.44  0.52  0.47  0.56    -     - 
+flaky-test-r0        0.40  0.38  0.47  0.50    -     - 
+memory-leak-r0       0.27  0.40  0.41  0.44    -     - 
+queue-backlog-r0     0.50  0.60  0.59  0.75    -     - 
+
+=== sign tests, per fixture ===
+  absolute: rank0 < rank1 : 5/5 fixtures (ties 0) exact p = 0.0625
+  absolute: rank0 < rank2 : 4/7 fixtures (ties 3) exact p = 1.0000
+  absolute: rank0 < rank3 : 6/8 fixtures (ties 2) exact p = 0.2891
+  absolute: rank1 < rank2 : 4/5 fixtures (ties 1) exact p = 0.3750
+  absolute: rank1 < rank3 : 5/5 fixtures (ties 0) exact p = 0.0625
+  absolute: rank2 < rank3 : 5/5 fixtures (ties 0) exact p = 0.0625
+  shortlist: rank0 < rank1 : 5/6 fixtures (ties 1) exact p = 0.2188
+  shortlist: rank0 < rank2 : 8/8 fixtures (ties 0) exact p = 0.0078
+  shortlist: rank0 < rank3 : 8/8 fixtures (ties 0) exact p = 0.0078
+  shortlist: rank1 < rank2 : 6/6 fixtures (ties 0) exact p = 0.0312
+  shortlist: rank1 < rank3 : 8/8 fixtures (ties 0) exact p = 0.0078
+  shortlist: rank2 < rank3 : 8/8 fixtures (ties 0) exact p = 0.0078
+
+=== does the red team keep the stronger half? ===
+fixture              mean_kept mean_kill    delta
+cache-stampede-r0         50.4      34.3     16.0
+cold-start-r0             57.2      58.9     -1.7
+db-replica-lag-r0         80.5      80.0      0.5
+disk-fill-r0              58.7      58.2      0.5
+etl-overrun-r0            72.1      71.3      0.8
+flaky-test-r0             67.2      66.7      0.5
+memory-leak-r0            60.4      57.8      2.6
+queue-backlog-r0          50.5      50.1      0.5
+
+fixtures where kept scores higher than killed: 7/8
+exact sign p = 0.0703
+mean delta = 2.5 points
+(delta near zero = the red team kills almost indiscriminately by score;
+ delta large and positive = it protects the strong branches)
