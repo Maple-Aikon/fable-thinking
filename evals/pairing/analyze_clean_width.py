@@ -393,6 +393,30 @@ def width_shift(rows):
         len(wide), wide_rate, wide_allkilled))
     print()
 
+    # The independent unit is the FIXTURE, not the branch: the branches of
+    # one fixture compete in the same runs, so a branch-level test is
+    # pseudo-replication. The fixture-level test is the one that carries
+    # the claim.
+    def fixture_rate(subset):
+        out = collections.defaultdict(list)
+        for row in subset:
+            out[row["fixture"]].append(row["n_killed"] / len(row["shown"]))
+        return {f: statistics.mean(v) for f, v in out.items()}
+
+    fr2 = fixture_rate(narrow)
+    fr4 = fixture_rate(wide)
+    fdeltas = [fr4[f] - fr2[f] for f in sorted(set(fr2) & set(fr4))]
+    fpos = sum(1 for d in fdeltas if d > 0)
+    fneg = sum(1 for d in fdeltas if d < 0)
+    print("  fixture level (the independent unit): width 4 kills more in %d/%d," % (
+        fpos, len(fdeltas)))
+    print("  fewer in %d, sign test p = %.4f, mean shift %+.3f" % (
+        fneg, sign_test_p(fpos, fneg), statistics.mean(fdeltas)))
+    for f in sorted(set(fr2) & set(fr4)):
+        print("    %-24s w2 %.3f  w4 %.3f  delta %+.3f" % (
+            f, fr2[f], fr4[f], fr4[f] - fr2[f]))
+    print()
+
     a = per_branch(narrow)
     b = per_branch(wide)
     keys = sorted(set(a) & set(b))
@@ -403,9 +427,10 @@ def width_shift(rows):
         deltas.append(kill_wide - kill_narrow)
     pos = sum(1 for d in deltas if d > 0)
     neg = sum(1 for d in deltas if d < 0)
-    print("  branch level: width 4 kills MORE of the same branch in %d/%d," % (
+    print("  branch level (NOT independent - pseudo-replication):")
+    print("    width 4 kills MORE of the same branch in %d/%d," % (
         pos, len(deltas)))
-    print("  FEWER in %d, sign test p = %.5f, mean shift %+.3f" % (
+    print("    FEWER in %d, sign test p = %.5f, mean shift %+.3f" % (
         neg, sign_test_p(pos, neg), statistics.mean(deltas)))
     print()
 
@@ -438,6 +463,14 @@ def width_shift(rows):
         print("    branch level: width 4 kills more in %d/%d, fewer in %d, p = %.4f, mean %+.3f" % (
             pos2, len(deltas2), neg2, sign_test_p(pos2, neg2),
             statistics.mean(deltas2)))
+        fr2f = fixture_rate(fn)
+        fr4f = fixture_rate(fw)
+        fd = [fr4f[f] - fr2f[f] for f in sorted(set(fr2f) & set(fr4f))]
+        fp = sum(1 for d in fd if d > 0)
+        fn_ = sum(1 for d in fd if d < 0)
+        print("    fixture level: width 4 kills more in %d/%d, fewer in %d, p = %.4f, mean %+.3f" % (
+            fp, len(fd), fn_, sign_test_p(fp, fn_), statistics.mean(fd)))
+        print("    (only %d fixtures here - too few to carry a test on its own)" % len(fd))
     print()
 
 
