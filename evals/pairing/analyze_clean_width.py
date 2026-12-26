@@ -417,6 +417,36 @@ def width_shift(rows):
             f, fr2[f], fr4[f], fr4[f] - fr2[f]))
     print()
 
+    # The tightest test available: the SAME branch judged against the SAME
+    # one partner, with only the number of competitors changed. This
+    # isolates width from "the companion changed".
+    def survive_map(subset):
+        out = collections.defaultdict(list)
+        for row in subset:
+            killed = set(row.get("killed_ids") or [])
+            for branch in row["shown"]:
+                for other in row["shown"]:
+                    if other != branch:
+                        out[(row["fixture"], branch, other)].append(
+                            0 if branch in killed else 1)
+        return out
+
+    s2 = survive_map(narrow)
+    s4 = survive_map(wide)
+    shared = sorted(set(s2) & set(s4))
+    if shared:
+        shifts = [-(statistics.mean(s4[k]) - statistics.mean(s2[k]))
+                  for k in shared]
+        more = sum(1 for x in shifts if x > 0)
+        fewer = sum(1 for x in shifts if x < 0)
+        same = len(shifts) - more - fewer
+        print("  same branch, same partner held fixed:")
+        print("    width 4 kills MORE in %d/%d, fewer in %d, no difference in %d"
+              % (more, len(shifts), fewer, same))
+        print("    sign test p = %.6f, mean kill shift %+.3f"
+              % (sign_test_p(more, fewer), statistics.mean(shifts)))
+        print()
+
     a = per_branch(narrow)
     b = per_branch(wide)
     keys = sorted(set(a) & set(b))
