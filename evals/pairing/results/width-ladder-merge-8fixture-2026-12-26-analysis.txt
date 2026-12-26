@@ -1,0 +1,56 @@
+source: /tmp/ab/wlm/raw.jsonl
+
+rows: 384  usable: 384  transport failures: 0
+
+AVAILABILITY (the red team left something alive)
+  width   all-killed          survived
+      2     4/128 = 0.031   124/128 = 0.969
+      3    23/128 = 0.180   105/128 = 0.820
+      4    56/128 = 0.438    72/128 = 0.562
+
+UTILITY (rubric score of the merged answer; no answer counts as 0)
+  width   scored   mean     median
+      2   124/128    54.5    56.0
+      3   105/128    44.5    49.0
+      4    72/128    32.0    38.0
+
+PER FIXTURE  (the unit of analysis: cells inside a fixture are
+              replicates of one observation, not independent ones)
+  fixture                        w2       w3       w4
+  cache-stampede-r0        0.00/75.6 0.00/68.8 0.00/69.8
+  cold-start-r0            0.12/38.5 0.25/32.3 0.88/6.1
+  db-replica-lag-r0        0.00/60.1 0.19/51.7 0.75/14.5
+  disk-fill-r0             0.00/65.0 0.25/38.6 0.44/34.8
+  etl-overrun-r0           0.00/51.6 0.06/43.8 0.25/36.9
+  flaky-test-r0            0.06/40.2 0.19/37.8 0.50/25.5
+  memory-leak-r0           0.00/54.4 0.25/46.4 0.19/41.3
+  queue-backlog-r0         0.06/50.6 0.25/36.6 0.50/27.6
+
+WIDTH EFFECT  (exact sign test over the per-fixture difference)
+  w2 -> w3  kill rate   w3 higher: 7/8  w2 lower: 0/8  mean +0.148  CI [+0.086; +0.203]  p = 0.0156
+  w2 -> w3  utility     w3 higher: 0/8  w2 lower: 8/8  mean -9.992  CI [-15.305; -6.047]  p = 0.0078
+  w3 -> w4  kill rate   w4 higher: 6/8  w3 lower: 1/8  mean +0.258  CI [+0.109; +0.414]  p = 0.1250
+  w3 -> w4  utility     w4 higher: 1/8  w3 lower: 7/8  mean -12.445  CI [-21.117; -4.961]  p = 0.0703
+  w2 -> w4  kill rate   w4 higher: 7/8  w2 lower: 0/8  mean +0.406  CI [+0.242; +0.570]  p = 0.0156
+  w2 -> w4  utility     w4 higher: 0/8  w2 lower: 8/8  mean -22.438  CI [-30.898; -14.414]  p = 0.0078
+
+MONOTONE?
+  the kill rate must not FALL as the width grows, and the utility
+  must not RISE as the width grows: both would mean a wider fan-out
+  bought something back.
+  kill rate   0.031 0.180 0.438  monotone  (expect rising)
+  utility     54.477 44.484 32.039  monotone  (expect falling)
+
+AVAILABILITY vs UTILITY  (does a missing answer get paid back?)
+  corr(survived, utility) = +0.882  over 24 fixture-width cells
+  survived = 1 - kill rate, i.e. the share of cells that kept an
+  answer.  A positive correlation means the two move together: an
+  answer that is missing is a lost answer, not a trade for a better
+  one.
+
+MODEL CONFIGURED FOR EACH CELL
+   384  gemini/gemini-3.5-flash-lite
+  note: this is the alias that was ASKED for, not the backend instance
+  that served the request - an alias can resolve to a different
+  upstream instance from one call to the next.
+

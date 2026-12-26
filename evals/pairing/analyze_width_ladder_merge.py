@@ -1,99 +1,112 @@
 #!/usr/bin/env python3
-"""Analyse the merge-quality ladder.
+"""Analyse the width ladder WITH the merge step.
 
-The width ladder on its own measures the red team: how many branches it
-kills, and whether it kills the weak ones.  That is the mechanism, not
-the outcome.  The question that actually matters for production is
-what the WIDTH does to the ANSWER.
+`analyze_width_ladder.py` reads a ladder where the red team's decision is
+all that is measured: how many branches it killed, and which ones.  That
+answers "what does the red team think" but not "what does the caller
+get", and the two can point in opposite directions: a wider fan-out
+gives the red team more to object to, so it kills more, and if it kills
+everything there is no answer to score at all.
 
-So this analysis works on the merged answer of each cell:
+This analyser adds the consequence.  For every cell it reads two things
+that the ladder deliberately keeps apart, because they have different
+denominators:
 
-  * the rubric score of the merged answer, where a higher score is a
-    better answer, judged by a model from a different family than the
-    one that did the merge,
-  * whether the caveats of the surviving branches survived the merge
-    (a merge that drops the objections it was given has thrown away the
-    red team's work), and
-  * the floor check, which is the deterministic part: does the answer
-    still answer the question that was asked.
+  * availability - did the red team leave anything alive?  A cell where
+    every branch was killed has no answer, so it cannot be scored.
+  * utility - the rubric score of the merged answer, with a cell that
+    has no answer counted as zero.  A missing answer is a failure, not
+    an answer that happens to score zero, so it is not left out.
 
-The width comparison is paired: the same fixture, the same layout, the
-same repeat, the two widths compared cell by cell.  A cell that had no
-answer at all (the red team killed everything, so there was nothing to
-merge) counts as zero in the utility analysis, because that is what a
-user would get.  It is reported separately from the rubric comparison,
-where a cell without an answer cannot be scored.
+The unit of analysis is the FIXTURE, not the cell.  Cells within one
+fixture share the same task and the same branches, so they are
+replicates of one observation, not independent ones; the sign test is
+therefore run over the per-fixture difference and the kill rate is
+reported per width before the per-fixture effect.
 
 Usage:
-  analyze_width_ladder_merge.py RAW.jsonl [--out ANALYSIS.txt]
+  analyze_width_ladder_merge.py <raw.jsonl> [--out analysis.txt]
 """
 
 import argparse
 import collections
 import json
 import math
-import random
+import os
+import statistics
 import sys
-
-WIDTHS = (2, 3, 4)
 
 
 def sign_test(diffs):
-    positive = sum(1 for d in diffs if d > 0)
-    negative = sum(1 for d in diffs if d < 0)
-    zero = len(diffs) - positive - negative
-    n = positive + negative
+    """Exact two-sided sign test over the non-zero differences."""
+    pos = sum(1 for d in diffs if d > 0)
+    neg = sum(1 for d in diffs if d < 0)
+    n = pos + neg
     if n == 0:
-        return positive, negative, zero, 1.0
-    k = min(positive, negative)
-    tail = sum(math.comb(n, i) for i in range(k + 1))
-    return positive, negative, zero, min(1.0, 2.0 * tail / (2.0 ** n))
+        return pos, neg, 1.0
+    k = min(pos, neg)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2 ** n)
+    return pos, neg, min(1.0, 2 * tail)
 
 
 def bootstrap_ci(values, rounds=10000, seed=20261226):
+    """Percentile bootstrap CI of the mean."""
     if not values:
         return None, None
+    if len(values) == 1:
+        return values[0], values[0]
+    import random
+
     rng = random.Random(seed)
-    n = len(values)
     means = []
     for _ in range(rounds):
-        total = 0.0
-        for _ in range(n):
-            total += values[rng.randrange(n)]
-        means.append(total / n)
+        sample = [values[rng.randrange(len(values))] for _ in values]
+        means.append(sum(sample) / len(sample))
     means.sort()
-    return means[int(0.025 * rounds)], means[min(rounds - 1, int(0.975 * rounds))]
-
-
-def mcnemar(pairs):
-    """Exact McNemar on paired counts (b, c)."""
-    n = b + c
-    if n == 0:
-        return b, c, 1.0
-    k = min(b, c)
-    tail = sum(math.comb(n, i) for i in range(k + 1))
-    return b, c, min(1.0, 2.0 * tail / (2.0 ** n))
+    lo = means[int(0.025 * rounds)]
+    hi = means[min(rounds - 1, int(0.975 * rounds))]
+    return lo, hi
 
 
 def load(path):
     rows = []
-    for line in open(path, encoding="utf-8"):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            continue
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
     return rows
 
 
-def key_of(row):
-    return (row.get("fixture"), row.get("layout"), row.get("repeat"))
+def is_failure(row):
+    """A cell that failed to produce anything at all, for any reason.
+
+    A cell with no answer because the red team killed every branch is
+    NOT a failure: that is the arm's outcome and it is what the
+    availability column counts.  A cell that failed in transport is a
+    failure and is dropped.
+    """
+    if row.get("error"):
+        return True
+    if row.get("red_team_degraded"):
+        return True
+    return False
+
+
+def utility(row):
+    """The rubric score of the answer, with a missing answer worth zero."""
+    if row.get("no_answer") or row.get("merge_empty") or not row.get("merged_answer"):
+        return 0.0
+    total = row.get("rubric_total")
+    return float(total) if total is not None else 0.0
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("raw", help="the JSONL file the merge ladder wrote")
     ap.add_argument("--out", help="where to write the analysis")
     args = ap.parse_args()
@@ -103,176 +116,158 @@ def main():
 
     def say(line=""):
         out.append(line)
+        print(line)
 
-    say("merge-quality width ladder analysis")
     say("source: {}".format(args.raw))
-    say("rows: {}".format(len(rows)))
     say()
 
-    failed = [r for r in rows if r.get("error")]
-    good = [r for r in rows if not r.get("error")]
-    if failed:
-        say("failed cells by reason:")
-        for reason, count in collections.Counter(
-                str(r.get("error"))[:70] for r in failed).most_common():
-            say("  {:4d}  {}".format(count, reason))
-        say()
+    good = [r for r in rows if not is_failure(r)]
+    failed = [r for r in rows if is_failure(r)]
+    say("rows: {}  usable: {}  transport failures: {}".format(
+        len(rows), len(good), len(failed)))
+    say()
+
+    widths = sorted({r.get("width") for r in good if r.get("width")})
+    fixtures = sorted({r.get("fixture") for r in good if r.get("fixture")})
 
     # ---- availability ----------------------------------------------------
-    say("availability per width (a cell with no answer is a real outcome)")
-    say("{:<6} {:>7} {:>13} {:>13} {:>12} {:>10}".format(
-        "width", "cells", "no answer", "merge failed", "scored", "merge-empty"))
-    for width in WIDTHS:
-        cells = [r for r in good if r["width"] == width]
-        if not cells:
+    say("AVAILABILITY (the red team left something alive)")
+    say("  width   all-killed          survived")
+    for w in widths:
+        c = [r for r in good if r.get("width") == w]
+        if not c:
             continue
-        no_answer = sum(1 for r in cells if r.get("no_answer"))
-        merge_failed = sum(1 for r in cells if r.get("merge_degraded"))
-        scored = sum(1 for r in cells if r.get("rubric_total") is not None)
-        merge_empty = sum(1 for r in cells if r.get("merge_empty"))
-        say("{:<6} {:>7} {:>13} {:>13} {:>12} {:>10}".format(
-            width, len(cells), no_answer, merge_failed, scored, merge_empty))
+        dead = sum(1 for r in c if r.get("kept_empty"))
+        say("  {:5d}   {:3d}/{:3d} = {:.3f}   {:3d}/{:3d} = {:.3f}".format(
+            w, dead, len(c), dead / len(c),
+            len(c) - dead, len(c), (len(c) - dead) / len(c)))
     say()
 
-    # ---- rubric score ----------------------------------------------------
-    say("rubric score of the merged answer (higher is better)")
-    say("{:<6} {:>7} {:>10} {:>10} {:>10} {:>10}".format(
-        "width", "scored", "mean", "sd", "median", "min-max"))
-    for width in WIDTHS:
-        cells = [r for r in good if r["width"] == width and r.get("rubric_total") is not None]
-        if not cells:
+    # ---- utility ---------------------------------------------------------
+    say("UTILITY (rubric score of the merged answer; no answer counts as 0)")
+    say("  width   scored   mean     median")
+    for w in widths:
+        c = [r for r in good if r.get("width") == w]
+        if not c:
             continue
-        values = sorted(r["rubric_total"] for r in cells)
-        mean = sum(values) / len(values)
-        sd = (sum((v - mean) ** 2 for v in values) / (len(values) - 1)) ** 0.5 if len(values) > 1 else 0.0
-        median = values[len(values) // 2]
-        say("{:<6} {:>7} {:>10.1f} {:>10.1f} {:>10.1f} {:>10}".format(
-            width, len(cells), mean, sd, median,
-            "{:.0f}-{:.0f}".format(values[0], values[-1])))
+        vals = [utility(r) for r in c]
+        say("  {:5d}   {:3d}/{:3d}  {:6.1f}  {:6.1f}".format(
+            w, sum(1 for v in vals if v > 0), len(c),
+            statistics.mean(vals), statistics.median(vals)))
     say()
 
     # ---- per fixture -----------------------------------------------------
-    fixtures = sorted({r["fixture"] for r in good})
-    say("mean rubric score per fixture, and the shift w4 - w2")
-    say("{:<22}".format("fixture") + "".join(
-        "{:>8}".format("w{}".format(w)) for w in WIDTHS) + "{:>12}{:>10}".format("w4-w2", "n"))
-    shifts = []
-    for fixture in fixtures:
-        line = "{:<22}".format(fixture)
-        rates = {}
-        for width in WIDTHS:
-            cells = [r for r in good
-                     if r["fixture"] == fixture and r["width"] == width
-                     and r.get("rubric_total") is not None]
-            rates[width] = (sum(r["rubric_total"] for r in cells) / len(cells)) if cells else None
-            line += "{:>8}".format("{:.1f}".format(rates[width]) if rates[width] is not None else "-")
-        pair = [r for r in good if r["fixture"] == fixture and r["width"] == 4
-                and r.get("rubric_total") is not None]
-        pair2 = [r for r in good if r["fixture"] == fixture and r["width"] == 2
-                 and r.get("rubric_total") is not None]
-        shift = None
-        if pair and pair2:
-            shift = (sum(r["rubric_total"] for r in pair) / len(pair)
-                     - sum(r["rubric_total"] for r in pair2) / len(pair2))
-            shifts.append(shift)
-        line += "{:>12}".format("{:+.1f}".format(shift) if shift is not None else "-")
-        line += "{:>10}".format(min(len(pair), len(pair2)))
+    def per_fixture(width, fn):
+        out_map = {}
+        for f in fixtures:
+            c = [r for r in good if r.get("fixture") == f and r.get("width") == width]
+            if c:
+                out_map[f] = fn(c)
+        return out_map
+
+    def kill_rate(c):
+        return sum(1 for r in c if r.get("kept_empty")) / len(c)
+
+    def mean_utility(c):
+        return statistics.mean([utility(r) for r in c])
+
+    kills = {w: per_fixture(w, kill_rate) for w in widths}
+    utils = {w: per_fixture(w, mean_utility) for w in widths}
+
+    say("PER FIXTURE  (the unit of analysis: cells inside a fixture are")
+    say("              replicates of one observation, not independent ones)")
+    header = "  {:24s}".format("fixture")
+    for w in widths:
+        header += " {:>8s}".format("w{}".format(w))
+    say(header)
+    for f in fixtures:
+        line = "  {:24s}".format(f)
+        for w in widths:
+            k = kills[w].get(f)
+            u = utils[w].get(f)
+            line += " {:>8s}".format(
+                "{:.2f}/{:.1f}".format(k, u) if k is not None and u is not None else "n/a")
         say(line)
-    if shifts:
-        positive, negative, zero, p = sign_test(shifts)
-        low, high = bootstrap_ci(shifts)
-        say()
-        say("w4 - w2 rubric shift per fixture: mean {:+.1f}, 95% CI [{:+.1f}, {:+.1f}]".format(
-            sum(shifts) / len(shifts), low, high))
-        say("  sign test: {} up / {} down / {} equal, exact p = {:.4f}".format(
-            positive, negative, zero, p))
     say()
 
-    # ---- paired comparison, cell by cell ---------------------------------
-    say("paired comparison on the same fixture + layout + repeat")
-    for wide, narrow in ((4, 2), (3, 2), (4, 3)):
-        index = {}
-        for row in good:
-            if row["width"] == wide and row.get("rubric_total") is not None:
-                index.setdefault(key_of(row), {})["wide"] = row
-            if row["width"] == narrow and row.get("rubric_total") is not None:
-                index.setdefault(key_of(row), {})["narrow"] = row
-        diffs = []
-        wins = losses = ties = 0
-        for entry in index.values():
-            if "wide" not in entry or "narrow" not in entry:
-                continue
-            d = entry["wide"]["rubric_total"] - entry["narrow"]["rubric_total"]
-            diffs.append(d)
-            if d > 0:
-                wins += 1
-            elif d < 0:
-                losses += 1
-            else:
-                ties += 1
-        if not diffs:
-            continue
-        low, high = bootstrap_ci(diffs)
-        say("  w{} vs w{}: n={}, mean {:+.1f}, 95% CI [{:+.1f}, {:+.1f}], "
-            "wins {} / losses {} / ties {}".format(
-                wide, narrow, len(diffs), sum(diffs) / len(diffs), low, high,
-                wins, losses, ties))
-        positive, negative, zero, p = sign_test(diffs)
-        say("    sign test: exact p = {:.4f}".format(p))
+    # ---- the width effect, width by width --------------------------------
+    say("WIDTH EFFECT  (exact sign test over the per-fixture difference)")
+    pairs_to_test = [(widths[i], widths[i + 1]) for i in range(len(widths) - 1)]
+    if len(widths) > 2:
+        pairs_to_test.append((widths[0], widths[-1]))
+    for lo, hi in pairs_to_test:
+        shared = [f for f in fixtures if f in kills[lo] and f in kills[hi]]
+        for label, table in (("kill rate", kills), ("utility", utils)):
+            diffs = [table[hi][f] - table[lo][f] for f in shared]
+            pos, neg, p = sign_test(diffs)
+            mean = statistics.mean(diffs) if diffs else 0.0
+            ci_lo, ci_hi = bootstrap_ci(diffs)
+            say("  w{} -> w{}  {:10s}  w{} higher: {}/{}  w{} lower: {}/{}  "
+                "mean {:+.3f}  CI [{:+.3f}; {:+.3f}]  p = {:.4f}".format(
+                    lo, hi, label,
+                    hi, pos, len(shared), lo, neg, len(shared),
+                    mean, ci_lo if ci_lo is not None else 0.0,
+                    ci_hi if ci_hi is not None else 0.0, p))
     say()
 
-    # ---- utility: a cell with no answer counts as zero -------------------
-    say("utility analysis: a cell with no answer scores zero")
-    say("(this is what the user gets: no answer is worth nothing)")
-    for width in WIDTHS:
-        cells = [r for r in good if r["width"] == width]
-        if not cells:
-            continue
-        total = 0.0
-        for row in cells:
-            if row.get("rubric_total") is not None:
-                total += row["rubric_total"]
-        say("  width {}: mean utility {:+.1f} over {} cells".format(
-            width, total / len(cells), len(cells)))
+    # ---- is the dose-response monotone? ----------------------------------
+    say("MONOTONE?")
+    say("  the kill rate must not FALL as the width grows, and the utility")
+    say("  must not RISE as the width grows: both would mean a wider fan-out")
+    say("  bought something back.")
+    for label, table, direction in (("kill rate", kills, "rising"),
+                                    ("utility", utils, "falling")):
+        seq = []
+        for w in widths:
+            vals = [table[w][f] for f in fixtures if f in table[w]]
+            seq.append(statistics.mean(vals) if vals else None)
+        pairs_ = [(seq[i], seq[i + 1]) for i in range(len(seq) - 1)
+                  if seq[i] is not None and seq[i + 1] is not None]
+        if direction == "rising":
+            ok = all(a <= b for a, b in pairs_)
+        else:
+            ok = all(a >= b for a, b in pairs_)
+        say("  {:10s}  {}  {}  (expect {})".format(
+            label, " ".join("{:.3f}".format(v) if v is not None else "n/a" for v in seq),
+            "monotone" if ok else "NOT monotone", direction))
     say()
 
-    # ---- caveat retention ------------------------------------------------
-    say("caveat retention: did the merge keep the objections it was given?")
-    say("{:<6} {:>9} {:>15} {:>15}".format("width", "cells", "caveats given", "kept in answer"))
-    for width in WIDTHS:
-        cells = [r for r in good if r["width"] == width and r.get("merge_caveats")]
-        if not cells:
-            continue
-        given = sum(len(r["merge_caveats"]) for r in cells)
-        kept = sum(r.get("caveats_kept", 0) for r in cells)
-        say("{:<6} {:>9} {:>15} {:>15}".format(
-            width, len(cells), given,
-            "{:.1%}".format(kept / given) if given else "-"))
+    # ---- does availability buy quality? ----------------------------------
+    say("AVAILABILITY vs UTILITY  (does a missing answer get paid back?)")
+    pairs = []
+    for f in fixtures:
+        for w in widths:
+            if f in kills[w] and f in utils[w]:
+                pairs.append((1.0 - kills[w][f], utils[w][f]))
+    if len(pairs) > 2:
+        xs = [p[0] for p in pairs]
+        ys = [p[1] for p in pairs]
+        mx, my = statistics.mean(xs), statistics.mean(ys)
+        sx = math.sqrt(sum((a - mx) ** 2 for a in xs))
+        sy = math.sqrt(sum((b - my) ** 2 for b in ys))
+        r = (sum((a - mx) * (b - my) for a, b in pairs) / (sx * sy)) if sx and sy else 0.0
+        say("  corr(survived, utility) = {:+.3f}  over {} fixture-width cells".format(
+            r, len(pairs)))
+        say("  survived = 1 - kill rate, i.e. the share of cells that kept an")
+        say("  answer.  A positive correlation means the two move together: an")
+        say("  answer that is missing is a lost answer, not a trade for a better")
+        say("  one.")
     say()
 
-    # ---- the floor --------------------------------------------------------
-    say("floor check (deterministic): did the answer still answer the question?")
-    for width in WIDTHS:
-        cells = [r for r in good if r["width"] == width and r.get("merge_floor")]
-        if not cells:
-            continue
-        missing = sum(len(r["merge_floor"].get("missing") or []) for r in cells)
-        say("  width {}: {} cells, {} missing ask terms in total".format(
-            width, len(cells), missing))
+    # ---- what answered ----------------------------------------------------
+    say("MODEL CONFIGURED FOR EACH CELL")
+    backends = collections.Counter(r.get("merge_model") for r in good)
+    for name, count in backends.most_common():
+        say("  {:4d}  {}".format(count, name))
+    say("  note: this is the alias that was ASKED for, not the backend instance")
+    say("  that served the request - an alias can resolve to a different")
+    say("  upstream instance from one call to the next.")
     say()
-
-    backends = collections.Counter(r.get("backend") for r in good)
-    if backends:
-        say("model that did the merge:")
-        for name, count in backends.most_common():
-            say("  {:4d}  {}".format(count, name))
-        say()
 
     text = "\n".join(out) + "\n"
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.write(text)
-        print(text)
     else:
         sys.stdout.write(text)
 

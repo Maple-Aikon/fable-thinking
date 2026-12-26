@@ -263,6 +263,16 @@ def run_cell(fixture_path, fixture, ids, layout_index, width, repeat, args):
         row["merge_elapsed_s"] = round(time.time() - started, 2)
         row["merge_tries"] = merge_tries
         row["backend"] = args.merge_model
+        # What the tool reports as the model that answered. NOTE: this is
+        # the CONFIGURED alias, not the backend instance that served the
+        # request: `curl:<model>` comes from `Llm::label()` in llm.rs, and
+        # an alias such as `gemini/gemini-3.5-flash-lite` resolves to
+        # different upstream instances from one call to the next. The
+        # served instance is only visible in the upstream response header
+        # `x-litellm-model-id`, which the tool does not expose, so a
+        # row cannot say which instance answered unless the proxy in
+        # front of it is logging that header.
+        row["backend_label"] = payload.get("llm") or ""
 
         if payload.get("error"):
             row.update(payload)
@@ -280,6 +290,7 @@ def run_cell(fixture_path, fixture, ids, layout_index, width, repeat, args):
             row["merge_caveats"] = []
             row["red_team_degraded"] = False
             row["merge_degraded"] = False
+            row["backend_label"] = payload.get("llm") or ""
             row.update(caveat_retention([], ""))
             return row
 
