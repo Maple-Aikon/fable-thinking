@@ -58,6 +58,11 @@ CORE OPTIONS\n\
   --validate-input <file>  Text to check with validate.\n\
   --fixture <file.json>     The frozen run to replay (replay).\n\
   --shortlist <n>          How many branches the replayed red team sees.\n\
+  --shortlist-set <ids>    Comma-separated branch ids for the red team to see,\n\
+                             instead of the width/offset selection (replay).\n\
+  --decision-only          Measure the red team's kill decision alone: no branch\n\
+                             outside the shortlist is promoted into the survivors\n\
+                             (replay).\n\
   --shortlist-offset <n>   Where that shortlist starts, in ranks: 0 is the best\n\
                              branch, 2 skips the two best (replay).\n\
   --no-objection           Replay without the judge's objection in the prompt.\n\
@@ -185,6 +190,12 @@ struct Options {
     fixture_file: Option<String>,
     /// How many branches the replayed red team sees.
     shortlist: Option<usize>,
+    /// An explicit set of branch ids for the replayed red team to see.
+    /// Overrides the width/offset selection when given.
+    shortlist_set: Option<Vec<String>>,
+    /// Whether to measure the red team's kill decision alone, with no
+    /// promotion from outside the shortlist.
+    decision_only: bool,
     /// Where the replayed red team's shortlist starts, in ranks. 0 is the
     /// best branch, 2 skips the two best.
     shortlist_offset: Option<usize>,
@@ -255,6 +266,8 @@ impl Default for Options {
             validate_input: None,
             fixture_file: None,
             shortlist: None,
+            shortlist_set: None,
+            decision_only: false,
             shortlist_offset: None,
             no_objection: false,
             merge: false,
@@ -492,6 +505,19 @@ fn parse_args(args: &[String], options: &mut Options) -> String {
                 if let Some(v) = take_value("--shortlist", &mut index) {
                     options.shortlist = v.parse().ok();
                 }
+            }
+            "--shortlist-set" => {
+                if let Some(v) = take_value("--shortlist-set", &mut index) {
+                    options.shortlist_set = Some(
+                        v.split(',')
+                            .map(|part| part.trim().to_string())
+                            .filter(|part| !part.is_empty())
+                            .collect(),
+                    );
+                }
+            }
+            "--decision-only" => {
+                options.decision_only = true;
             }
             "--shortlist-offset" => {
                 if let Some(v) = take_value("--shortlist-offset", &mut index) {
@@ -1668,25 +1694,67 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
     // sees the best `width` branches.
     let offset = options.shortlist_offset.unwrap_or(0);
 
-    let outcome = match engine::replay_attack_range(
-        &client,
-        &frozen.goal,
-        &frozen.ask,
-        keep,
-        &frozen.branches,
-        &frozen.scores,
-        width,
-        offset,
-        with_objection,
-    ) {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            eprintln!(
-                "goot replay: the model call failed ({}); nothing was produced",
-                err
-            );
-            return 1;
+    // An explicit set of branch ids, when given, replaces the width/offset
+    // selection. This is what lets a design hold the number of branches
+    // seen fixed while varying WHICH branches are seen.
+    // --decision-only measures the red team's kill decision and nothing
+    // else: the branches it was shown are the branches that can survive.
+    // In the production path `prune()` walks the whole score list, so a
+    // branch outside the shortlist can be promoted into the merge — which
+    // makes the survivor set a function of the ordering too.
+    let explicit_ids: Option<Vec<String>> = match options.shortlist_set.as_ref() {
+        Some(ids) => Some(ids.clone()),
+        None if options.decision_only => {
+            Some(engine::build_shortlist_range(
+                &frozen.scores,
+                &frozen.branches,
+                width,
+                offset,
+                with_objection,
+            )
+            .iter()
+            .map(|c| c.id.clone())
+            .collect())
         }
+        None => None,
+    };
+
+    let outcome = match explicit_ids.as_ref() {
+        Some(ids) => match engine::replay_attack_ids(
+            &client,
+            &frozen.goal,
+            &frozen.ask,
+            &frozen.branches,
+            &frozen.scores,
+            ids,
+            with_objection,
+        ) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                eprintln!("goot replay: {}", err);
+                return 2;
+            }
+        },
+        None => match engine::replay_attack_range(
+            &client,
+            &frozen.goal,
+            &frozen.ask,
+            keep,
+            &frozen.branches,
+            &frozen.scores,
+            width,
+            offset,
+            with_objection,
+        ) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                eprintln!(
+                    "goot replay: the model call failed ({}); nothing was produced",
+                    err
+                );
+                return 1;
+            }
+        },
     };
 
     // With --merge, the surviving branches are merged the way the pipeline
@@ -1711,6 +1779,17 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
     if options.json {
         let mut json = replay_json(&frozen, &outcome, width, with_objection);
         json.insert("shortlist_offset", Json::num(offset as f64));
+        json.insert(
+            "shortlist_set",
+            Json::arr(
+                options
+                    .shortlist_set
+                    .as_ref()
+                    .map(|ids| ids.iter().map(|id| Json::string(id)).collect())
+                    .unwrap_or_default(),
+            ),
+        );
+        json.insert("decision_only", Json::Bool(options.decision_only));
         if let Some(merge) = merge.as_ref() {
             json.insert("merged_answer", Json::string(&merge.answer));
             json.insert(

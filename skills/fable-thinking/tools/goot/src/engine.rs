@@ -976,6 +976,47 @@ pub fn build_shortlist(
     build_shortlist_range(scores, branches, width, 0, with_objection)
 }
 
+/// The branches the red team is asked about, named explicitly.
+///
+/// `ids` is the set of branches to show, in the order to show them. This
+/// is what a balanced design needs: the red team is asked about the SAME
+/// number of branches every time, but WHICH branches it is asked about
+/// varies across the cells of the design, so the effect of the set can be
+/// separated from the effect of the count.
+///
+/// The branches must exist; an unknown id is an error rather than a
+/// silently shorter shortlist, because a short shortlist would look like
+/// a red team that saw less.
+pub fn build_shortlist_ids(
+    branches: &[Branch],
+    scores: &[Score],
+    ids: &[String],
+    with_objection: bool,
+) -> Result<Vec<AttackCandidate>, String> {
+    let mut out = Vec::new();
+    for id in ids {
+        let branch = branches
+            .iter()
+            .find(|b| &b.id == id)
+            .ok_or_else(|| format!("no such branch: {}", id))?;
+        let objection = if with_objection {
+            scores
+                .iter()
+                .find(|score| &score.branch_id == id)
+                .map(|score| score.killer.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        out.push(AttackCandidate {
+            id: branch.id.clone(),
+            text: branch.text.clone(),
+            judge_objection: objection,
+        });
+    }
+    Ok(out)
+}
+
 /// The branches the red team is asked about, taken from a rank offset.
 ///
 /// `offset` is how many of the best branches to skip before the shortlist
@@ -1137,6 +1178,79 @@ pub fn replay_attack_range(
     })
 }
 
+/// The red team's kill decision on a NAMED set of branches, with no merge.
+///
+/// This is the measurement that separates "how many branches the red team
+/// saw" from "how good the red team is at judging the ones it saw":
+/// the width is the same in every cell of the design, and only the SET
+/// changes. The outcome is the red team's decision about each branch it
+/// was shown, which is a property of the red team and the branch — not of
+/// what happened to be merged afterwards.
+///
+/// `prune()` is deliberately NOT applied here. In the production path it
+/// walks the whole score list, so a branch outside the shortlist can be
+/// promoted into the merge; that makes "which branches survived" a
+/// function of the ordering as well as of the red team's judgement. This
+/// function reports the decision itself, which is what a design that
+/// varies the set needs to measure.
+pub fn replay_attack_ids(
+    llm: &dyn Llm,
+    goal: &str,
+    ask: &str,
+    branches: &[Branch],
+    scores: &[Score],
+    ids: &[String],
+    with_objection: bool,
+) -> Result<ReplayOutcome, String> {
+    let shortlist = build_shortlist_ids(branches, scores, ids, with_objection)?;
+    let shortlist_ids: Vec<String> = shortlist.iter().map(|c| c.id.clone()).collect();
+
+    if shortlist.is_empty() {
+        return Ok(ReplayOutcome {
+            shortlist: shortlist_ids,
+            kills: Vec::new(),
+            killed_ids: Vec::new(),
+            kept: Vec::new(),
+            kept_empty: true,
+            objection: String::new(),
+            weakest_link: String::new(),
+            prompt: String::new(),
+            response: String::new(),
+            llm_label: llm.label(),
+            degraded: true,
+        });
+    }
+
+    let prompt = prompts::attack_shortlist(goal, ask, &shortlist);
+    let reply = llm.chat(&prompt.system, &prompt.user, 0.7)?;
+    let parsed = extract_json_object(&reply.content).and_then(|block| Json::parse(&block).ok());
+    let report = report_from_reply(parsed, &shortlist);
+    let killed = report.killed_ids.clone();
+
+    // The survivors are the branches of the shortlist that were not killed.
+    // No promotion from outside the shortlist: the whole point is to see
+    // what the red team decided about the branches it was shown.
+    let kept: Vec<String> = shortlist_ids
+        .iter()
+        .filter(|id| !killed.contains(id))
+        .cloned()
+        .collect();
+
+    Ok(ReplayOutcome {
+        shortlist: shortlist_ids,
+        kills: report.kills.clone(),
+        killed_ids: killed,
+        kept_empty: kept.is_empty(),
+        kept,
+        objection: report.objection.clone(),
+        weakest_link: report.weakest_link.clone(),
+        prompt: prompt.user.clone(),
+        response: reply.content.clone(),
+        llm_label: llm.label(),
+        degraded: !report.parsed,
+    })
+}
+
 /// Keep the best `keep` branches that were not killed.
 ///
 /// The scores arrive sorted by total, descending. A killed branch is
@@ -1275,6 +1389,97 @@ mod tests {
                 completion_tokens: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn an_explicit_shortlist_set_names_exactly_those_branches() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        let set = build_shortlist_ids(&branches, &scores, &["b3".to_string(), "b1".to_string()], true)
+            .expect("the branches exist");
+        assert_eq!(
+            set.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["b3", "b1"],
+            "the set is used in the order it was named, not in score order"
+        );
+    }
+
+    #[test]
+    fn an_explicit_shortlist_set_rejects_an_unknown_branch() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        let err = build_shortlist_ids(&branches, &scores, &["b9".to_string()], true)
+            .expect_err("b9 is not a branch");
+        assert!(err.contains("b9"), "the error names the branch: {}", err);
+    }
+
+    #[test]
+    fn an_explicit_shortlist_set_can_omit_the_objection() {
+        let mut scores = scored();
+        scores[0].killer = "the judge objected to this branch".to_string();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        let with = build_shortlist_ids(&branches, &scores, &["b1".to_string()], true).unwrap();
+        let without = build_shortlist_ids(&branches, &scores, &["b1".to_string()], false).unwrap();
+        assert_eq!(
+            with[0].judge_objection, "the judge objected to this branch",
+            "the objection travels with the branch"
+        );
+        assert_eq!(
+            without[0].judge_objection, "",
+            "without the objection the branch carries none"
+        );
+    }
+
+    #[test]
+    fn the_decision_only_path_keeps_no_branch_outside_the_shortlist() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        // The red team kills nothing, so every branch it saw survives —
+        // and no branch it did NOT see is promoted in.
+        let llm = llm_replying(
+            r#"{"kills":[],"objection":"none","weakest_link_of_merge":"none","verdict":"SURVIVES"}"#,
+        );
+        let outcome = replay_attack_ids(
+            &llm,
+            "goal",
+            "ask",
+            &branches,
+            &scores,
+            &["b1".to_string(), "b3".to_string()],
+            true,
+        )
+        .expect("the replay runs");
+
+        assert_eq!(outcome.shortlist, vec!["b1", "b3"]);
+        assert_eq!(outcome.kept, vec!["b1", "b3"]);
+        assert!(!outcome.kept_empty);
+    }
+
+    #[test]
+    fn the_decision_only_path_reports_the_kill_of_a_shown_branch() {
+        let scores = scored();
+        let branches = branches_of(&["b1", "b2", "b3", "b4"]);
+
+        let llm = llm_replying(
+            r#"{"kills":[{"id":"b1","reason":"a concrete failure"}],"objection":"o","weakest_link_of_merge":"w","verdict":"SURVIVES"}"#,
+        );
+        let outcome = replay_attack_ids(
+            &llm,
+            "goal",
+            "ask",
+            &branches,
+            &scores,
+            &["b1".to_string(), "b3".to_string()],
+            true,
+        )
+        .expect("the replay runs");
+
+        assert_eq!(outcome.killed_ids, vec!["b1"]);
+        assert_eq!(outcome.kept, vec!["b3"]);
     }
 
     #[test]
