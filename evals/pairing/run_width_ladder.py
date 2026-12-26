@@ -153,7 +153,7 @@ def attempt(binary, fixture_path, ids, timeout, objection=True):
         "--decision-only",
         "--json",
     ]
-    if objection:
+    if not objection:
         # The judge's objection ("the killer") is put in the red team's
         # prompt. It is a strong lead, and the red team is told it may
         # disagree with it. Turning it off makes the red team read the
