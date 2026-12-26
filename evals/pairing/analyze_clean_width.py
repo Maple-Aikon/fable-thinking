@@ -428,6 +428,43 @@ def width_shift(rows):
 
     wide = by_width[4]
     narrow = by_width[2]
+
+    # How many distinct branch orders does each cell actually use? The
+    # width effect below is only interpretable if the two cells are
+    # balanced the same way - and if they are not, the effect is
+    # confounded with the order.
+    def order_profile(subset):
+        per_fixture = collections.defaultdict(set)
+        for row in subset:
+            per_fixture[row["fixture"]].add(tuple(row["shown"]))
+        return {f: len(v) for f, v in per_fixture.items()}
+
+    narrow_orders = order_profile(narrow)
+    wide_orders = order_profile(wide)
+    print("  distinct branch orders per fixture:")
+    print("    cell width 2: %s" % sorted(set(narrow_orders.values())))
+    print("    cell width 4: %s" % sorted(set(wide_orders.values())))
+
+    # The order effect, measured inside the narrow cell where the orders
+    # ARE balanced. If this is larger than the width effect, the width
+    # effect cannot be separated from the order.
+    def order_spread(subset):
+        by_fixture = collections.defaultdict(lambda: collections.defaultdict(list))
+        for row in subset:
+            killed = set(row["killed_ids"])
+            for branch in row["shown"]:
+                by_fixture[row["fixture"]][tuple(row["shown"])].append(
+                    0 if branch in killed else 1)
+        spreads = []
+        for fixture, by_order in by_fixture.items():
+            means = [statistics.mean(v) for v in by_order.values()]
+            spreads.append(max(means) - min(means))
+        return statistics.mean(spreads) if spreads else float("nan")
+
+    narrow_spread = order_spread(narrow)
+    print("  kill-rate spread BETWEEN orders (measured in the width-2 cell,")
+    print("  where the orders are balanced): %.3f" % narrow_spread)
+    print()
     narrow_rate = statistics.mean(r["n_killed"] / len(r["shown"]) for r in narrow)
     wide_rate = statistics.mean(r["n_killed"] / len(r["shown"]) for r in wide)
     wide_allkilled = sum(1 for r in wide if r["n_killed"] == 4) / len(wide)
