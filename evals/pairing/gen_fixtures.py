@@ -23,6 +23,11 @@ import time
 
 # Eight distinct tasks. Each is a real-world engineering decision problem with
 # enough room for genuinely different approaches (so the branches differ).
+# How long to wait before the second attempt at a fixture, and how much
+# longer for each one after that. A busy backend answers 503 for a while
+# and then recovers, so a short growing pause beats losing the batch.
+RETRY_WAIT = 20
+
 TASKS = [
     {
         "slug": "etl-overrun",
@@ -99,6 +104,9 @@ def main():
     ap.add_argument("--branches", type=int, default=4)
     ap.add_argument("--keep", type=int, default=2)
     ap.add_argument("--timeout", type=int, default=1200)
+    ap.add_argument("--attempts", type=int, default=4,
+                    help="how many times a fixture may be generated before "
+                         "it is given up on (the backend may be busy)")
     ap.add_argument("--resume", action="store_true",
                     help="skip a fixture whose solve.json is already usable "
                          "(same branch/score count as requested)")
@@ -152,18 +160,38 @@ def main():
             # shape: a truncated file that still parses would otherwise be
             # frozen as a finished fixture by --resume.
             tmp_target = target + ".partial"
-            with open(tmp_target, "w") as out, open(errfile, "w") as err:
-                try:
-                    proc = subprocess.run(cmd, cwd=work, stdout=out, stderr=err,
-                                          timeout=args.timeout)
-                    code = proc.returncode
-                except subprocess.TimeoutExpired:
-                    code = -1
-            elapsed = time.time() - started
             ok = False
-            if code == 0 and fixture_is_complete(tmp_target, args.branches):
+            code = -1
+            elapsed = 0.0
+            # A generation is one call to a model that may be busy, may be
+            # restarting, or may run out of quota. Losing a whole batch to a
+            # single 503 is a transport accident, not a measurement, so the
+            # fixture is retried a few times with a growing pause before it
+            # is given up on.
+            for try_no in range(args.attempts):
+                if try_no:
+                    wait = RETRY_WAIT * try_no
+                    print("  . retrying {} in {:.0f}s (attempt {}/{})".format(
+                        slug, wait, try_no + 1, args.attempts), flush=True)
+                    time.sleep(wait)
+                started = time.time()
+                with open(tmp_target, "w") as out, open(errfile, "w") as err:
+                    try:
+                        proc = subprocess.run(cmd, cwd=work, stdout=out,
+                                              stderr=err, timeout=args.timeout)
+                        code = proc.returncode
+                    except subprocess.TimeoutExpired:
+                        code = -1
+                elapsed = time.time() - started
+                if code == 0 and fixture_is_complete(tmp_target, args.branches):
+                    ok = True
+                    break
+                # A truncated partial file would be read by the next attempt
+                # as the run's output, so it is cleared first.
+                if os.path.exists(tmp_target):
+                    os.remove(tmp_target)
+            if ok:
                 os.replace(tmp_target, target)
-                ok = True
             else:
                 try:
                     n_br = len((json.load(open(tmp_target))).get("branches") or [])
