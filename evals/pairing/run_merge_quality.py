@@ -480,12 +480,21 @@ def run_once(
     record["judge_model"] = judge_model
 
     if judged is None:
-        record["error"] = "the judge reply was not JSON"
+        # The label matters. A reply that parses but says "degraded" is
+        # a judge that fell back to the heuristic scorer, which is not a
+        # judgement at all; a reply that does not parse is a different
+        # failure. Both are lost measurements, but they are not the same
+        # thing and the log has to say which one happened.
+        record["error"] = ("the judge degraded to the heuristic scorer: not a judgement"
+                           if score_out.strip().startswith("{") and "degraded" in score_out
+                           else "the judge reply was not JSON")
         record["judge_stdout_tail"] = score_out.strip()[-400:]
+        record["judge_stderr"] = score_err.strip()[-4000:]
         record["judge_stderr_tail"] = score_err.strip().splitlines()[-1] if score_err.strip() else ""
         return record
 
     record["judge_degraded"] = bool(judged.get("degraded"))
+    record["judge_stderr"] = score_err.strip()[-4000:]
     record["judge_stderr_tail"] = score_err.strip().splitlines()[-1] if score_err.strip() else ""
     if record["judge_degraded"]:
         # The judge fell back to the offline scorer. A heuristic score is
