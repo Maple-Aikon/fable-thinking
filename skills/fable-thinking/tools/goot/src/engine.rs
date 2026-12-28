@@ -1391,6 +1391,74 @@ mod tests {
             .collect()
     }
 
+    /// The production pool is FIVE branches (`--branches` defaults to 5) and
+    /// the red team is shown `keep + 2 = 4` of them. One branch therefore
+    /// always sits outside the shortlist.
+    ///
+    /// `prune()` scans the WHOLE score list, not the shortlist, so a branch
+    /// the red team never saw can be promoted when the red team kills
+    /// everything it did see. That is why all-killed cannot happen in
+    /// production, and it is the reason the all-killed rate measured on
+    /// four-branch fixtures does not transfer.
+    ///
+    /// This test pins that mechanism down: the red team kills every branch
+    /// it was shown, and the branch it never saw survives.
+    #[test]
+    fn a_branch_outside_the_shortlist_survives_an_all_kill() {
+        let branches = branches_of(&["b1", "b2", "b3", "b4", "b5"]);
+        // Five scores, sorted by total descending: the shortlist of width 4
+        // is b1..b4 and b5 is the one outside it.
+        let scores = vec![
+            score("b1", 99.0),
+            score("b2", 94.0),
+            score("b3", 89.0),
+            score("b4", 84.0),
+            score("b5", 79.0),
+        ];
+
+        // A red team that kills every branch it was shown, with a reason.
+        let llm = ClosureLlm::new("test", |_, _, _| {
+            Ok(Reply {
+                content: r#"{"kills":[{"id":"b1","reason":"r1"},{"id":"b2","reason":"r2"},{"id":"b3","reason":"r3"},{"id":"b4","reason":"r4"}],"objection":"everything you showed me is dead","weakest_link_of_merge":"nothing survived on the shortlist","verdict":"SURVIVES"}"#.to_string(),
+                prompt_tokens: 1,
+                completion_tokens: 1,
+            })
+        });
+
+        let outcome = replay_attack(
+            &llm,
+            "the service keeps serving",
+            "Why does the API return 500 after deploy?",
+            2, // keep
+            &branches,
+            &scores,
+            4, // width: four of five branches are shown
+            true,
+        )
+        .expect("the replay runs");
+
+        // The red team saw exactly the shortlist and killed all of it.
+        assert_eq!(outcome.shortlist.len(), 4, "the red team saw the shortlist");
+        assert!(
+            !outcome.shortlist.contains(&"b5".to_string()),
+            "the fifth branch was NOT shown to the red team"
+        );
+        assert_eq!(outcome.killed_ids.len(), 4, "all four shown branches died");
+
+        // And yet there IS something to merge: the fifth branch, which the
+        // red team never saw, was promoted by prune(), which scans the whole
+        // score list and not the shortlist.
+        assert_eq!(
+            outcome.kept,
+            vec!["b5".to_string()],
+            "the branch outside the shortlist is promoted, so the merge has material"
+        );
+        assert!(
+            !outcome.kept_empty,
+            "a promoted branch means all-killed did NOT happen"
+        );
+    }
+
     #[test]
     fn an_explicit_shortlist_set_names_exactly_those_branches() {
         let scores = scored();

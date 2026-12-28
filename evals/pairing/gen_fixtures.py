@@ -67,6 +67,28 @@ TASKS = [
 ]
 
 
+def fixture_is_complete(path, branches):
+    """True when the file at `path` is a finished fixture of the right shape.
+
+    Used both to publish a fresh run and to decide whether --resume may skip
+    a fixture. The check is deliberately strict: the file must parse, must
+    carry exactly `branches` branches and exactly `branches` scores, and
+    every score must point at a branch that exists.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:  # noqa: BLE001 - unreadable or truncated: not complete
+        return False
+    brs = data.get("branches") or []
+    scs = data.get("scores") or []
+    if len(brs) != branches or len(scs) != branches:
+        return False
+    ids = {b.get("id") for b in brs}
+    if len(ids) != branches:
+        return False
+    return all(s.get("branch_id") in ids for s in scs)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--goot", required=True)
@@ -99,17 +121,11 @@ def main():
             os.makedirs(work, exist_ok=True)
             target = os.path.join(work, "solve.json")
             if args.resume and os.path.exists(target):
-                try:
-                    prev = json.load(open(target))
-                    n_br = len(prev.get("branches") or [])
-                    n_sc = len(prev.get("scores") or [])
-                    if n_br == args.branches and n_sc == args.branches:
-                        print("{} skip (resume, {} branches already frozen)".format(
-                            slug, n_br), flush=True)
-                        made.append(target)
-                        continue
-                except Exception:  # noqa: BLE001 - unreadable: redo it
-                    pass
+                if fixture_is_complete(target, args.branches):
+                    print("{} skip (resume, {} branches already frozen)".format(
+                        slug, args.branches), flush=True)
+                    made.append(target)
+                    continue
             # `goot` reads goot-config.json from the directory of ITS OWN binary,
             # so copy the binary in and put the config beside it (same trick the
             # replay harness uses).
@@ -131,7 +147,12 @@ def main():
                 "--json", "--allow-degraded",
             ]
             started = time.time()
-            with open(target, "w") as out, open(errfile, "w") as err:
+            # goot writes the run to stdout. Capture it into a TEMP file and
+            # only publish it as solve.json once it parses and has the right
+            # shape: a truncated file that still parses would otherwise be
+            # frozen as a finished fixture by --resume.
+            tmp_target = target + ".partial"
+            with open(tmp_target, "w") as out, open(errfile, "w") as err:
                 try:
                     proc = subprocess.run(cmd, cwd=work, stdout=out, stderr=err,
                                           timeout=args.timeout)
@@ -139,17 +160,20 @@ def main():
                 except subprocess.TimeoutExpired:
                     code = -1
             elapsed = time.time() - started
-            try:
-                data = json.load(open(target))
-                n_br = len(data.get("branches") or [])
-                n_sc = len(data.get("scores") or [])
-                ok = n_br == args.branches and n_sc == args.branches
-                if not ok:
+            ok = False
+            if code == 0 and fixture_is_complete(tmp_target, args.branches):
+                os.replace(tmp_target, target)
+                ok = True
+            else:
+                try:
+                    n_br = len((json.load(open(tmp_target))).get("branches") or [])
+                    n_sc = len((json.load(open(tmp_target))).get("scores") or [])
                     print("  ! {} has {} branches / {} scores, wanted {}".format(
                         slug, n_br, n_sc, args.branches), flush=True)
-            except Exception as exc:  # noqa: BLE001
-                ok = False
-                print("  ! {} unreadable: {}".format(slug, exc))
+                except Exception as exc:  # noqa: BLE001
+                    print("  ! {} unreadable: {}".format(slug, exc), flush=True)
+                if os.path.exists(tmp_target):
+                    os.remove(tmp_target)
             print("{} exit={} ok={} {:.0f}s".format(slug, code, ok, elapsed), flush=True)
             if ok:
                 meta = {

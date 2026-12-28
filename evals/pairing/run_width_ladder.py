@@ -102,6 +102,11 @@ def load_fixture(path):
     ordered = [by_id[i] for i in order if i in by_id]
     if len(ordered) < max(WIDTHS):
         raise SystemExit("the fixture has fewer than four branches: {}".format(path))
+    # NOTE: the whole pool is kept, not just the first max(WIDTHS) of it.
+    # A pool of N branches with a shortlist of max(WIDTHS) leaves N - max(WIDTHS)
+    # branches outside the shortlist — exactly the situation production is in
+    # (pool 5, shortlist keep+2 = 4). Truncating the pool here would recreate
+    # the four-branch condition and hide that branch.
     return {
         "goal": raw.get("goal", ""),
         "ask": raw.get("ask", ""),
@@ -144,15 +149,35 @@ def write_workdir(workdir, base_url, model, api_key):
     return binary
 
 
-def attempt(binary, fixture_path, ids, timeout, objection=True):
-    """One replay of the red team on a named set of branches."""
-    cmd = [
-        binary, "replay",
-        "--fixture", fixture_path,
-        "--shortlist-set", ",".join(ids),
-        "--decision-only",
-        "--json",
-    ]
+def attempt(binary, fixture_path, ids, timeout, objection=True, production_path=False):
+    """One replay of the red team on a named set of branches.
+
+    By default the replay measures the red team's DECISION alone: the
+    branches it was shown are the only branches that can survive
+    (`--shortlist-set` + `--decision-only`).
+
+    With `production_path` the replay goes through the PRODUCTION branch of
+    `goot replay`: the width selects the shortlist by score rank, and
+    `prune()` then walks the WHOLE score list, so a branch outside the
+    shortlist can be promoted into the survivors. That is the only mode in
+    which all-killed can be observed at all, and the only one that says
+    anything about production.
+    """
+    if production_path:
+        cmd = [
+            binary, "replay",
+            "--fixture", fixture_path,
+            "--shortlist", str(len(ids)),
+            "--json",
+        ]
+    else:
+        cmd = [
+            binary, "replay",
+            "--fixture", fixture_path,
+            "--shortlist-set", ",".join(ids),
+            "--decision-only",
+            "--json",
+        ]
     if not objection:
         # The judge's objection ("the killer") is put in the red team's
         # prompt. It is a strong lead, and the red team is told it may
@@ -219,7 +244,8 @@ def attempt(binary, fixture_path, ids, timeout, objection=True):
 
 
 def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
-             api_key, timeout, attempts=ATTEMPTS, objection=True):
+             api_key, timeout, attempts=ATTEMPTS, objection=True,
+             production_path=False):
     """One cell of the ladder, retried while the transport fails."""
     work = tempfile.mkdtemp(prefix="wl-")
     try:
@@ -229,7 +255,8 @@ def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
         for attempt_no in range(attempts):
             tries += 1
             row = attempt(binary, fixture_path, ids, timeout,
-                          objection=objection)
+                          objection=objection,
+                          production_path=production_path)
             if not row.get("error"):
                 break
             if row.get("rate_limited"):
@@ -269,6 +296,14 @@ def main():
                     help="run the red team WITHOUT the scoring judge's "
                          "objection in its prompt (isolates the objection's "
                          "influence on the decision)")
+    ap.add_argument("--production-path", action="store_true",
+                    help="replay through the PRODUCTION branch of `goot "
+                         "replay`: the shortlist is chosen by score rank and "
+                         "prune() walks the whole score list, so a branch "
+                         "outside the shortlist can be promoted. Without this "
+                         "flag the replay measures the red team's decision "
+                         "alone and no promotion happens, which makes "
+                         "all-killed unobservable.")
     args = ap.parse_args()
 
     GOOT_BIN = os.path.abspath(args.goot)
@@ -281,7 +316,7 @@ def main():
     for raw_path in args.fixture:
         path = os.path.abspath(raw_path)
         fixture = load_fixture(path)
-        ids = [b["id"] for b in fixture["branches"]][:max(WIDTHS)]
+        ids = [b["id"] for b in fixture["branches"]]
         name = os.path.basename(os.path.dirname(path))
         designs.append((path, name, layouts(ids)))
 
@@ -323,7 +358,7 @@ def main():
             pool.submit(
                 run_cell, path, ids, layout_index, width, repeat, args.base_url,
                 args.model, args.api_key, args.timeout, args.attempts,
-                not args.no_objection,
+                not args.no_objection, args.production_path,
             )
             for path, name, ids, layout_index, width, repeat in jobs
         ]
