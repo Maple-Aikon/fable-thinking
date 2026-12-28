@@ -92,6 +92,39 @@ CLEAN_PAIRS = [
     ("w2-tail-noobj", "w4-noobj"),
 ]
 
+
+def parse_arm_spec(spec):
+    """Parse an arm list given on the command line.
+
+    Format: `name:width:offset:objection`, comma separated, e.g.
+        `--arms "w2-obj:2:0:1,w3-obj:3:0:1,w4-obj:4:0:1"`
+
+    Why a spec instead of hard-coded arms: the width ladder on the
+    production pool (5 branches) needs width 3 as well, and it needs the
+    SAME arm set at several offsets. Hard-coding them would freeze the
+    old 4-branch design into the harness.
+    """
+    arms = []
+    for chunk in spec.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        parts = chunk.split(":")
+        if len(parts) != 4:
+            raise SystemExit(
+                "bad arm '{}': expected name:width:offset:objection".format(chunk)
+            )
+        name, width, offset, objection = parts
+        arms.append({
+            "name": name,
+            "width": int(width),
+            "offset": int(offset),
+            "objection": bool(int(objection)),
+        })
+    if not arms:
+        raise SystemExit("--arms was empty")
+    return arms
+
 # Words that carry no meaning for caveat retention.
 STOPWORDS = {
     "the", "and", "for", "that", "this", "with", "from", "they", "them",
@@ -112,7 +145,15 @@ CAVEAT_RETENTION_FLOOR = 0.5
 
 # How many times a merge is retried when the transport fails (not when the
 # answer is bad). The proxy's free model falls back to a model that is gone.
-MERGE_ATTEMPTS = 2
+# A degraded merge counts as a transport failure: it is one model call
+# that timed out, not a property of the arm.
+MERGE_ATTEMPTS = 3
+
+# The judge gets more attempts than the merge. The judge is a proxy that
+# rotates backends, and one backend being gone (404) is a transport
+# failure, not a judgement — a degraded judge row is NOT a score, and
+# dropping it would silently shrink the sample.
+JUDGE_ATTEMPTS = 4
 
 
 # --------------------------------------------------------------------------
@@ -208,8 +249,17 @@ GOOT_BIN = None
 # --------------------------------------------------------------------------
 # One run
 # --------------------------------------------------------------------------
-def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, timeout):
-    """One (fixture, arm, repeat) run: red team + merge, then an outside judge."""
+def run_once(
+    fixture, arm, base_url, merge_model, judge_model, api_key, root, timeout,
+    judge_base_url=None, judge_api_key=None, goot_timeout=None,
+):
+    """One (fixture, arm, repeat) run: red team + merge, then an outside judge.
+
+    `judge_base_url` and `judge_api_key` may point the judge at a different
+    server than the merge. That is how the judge can be a different model
+    FAMILY (not just a different model name on the same host): the merge
+    runs on the red team's server, the judge on another one.
+    """
     tag = "{}-{}".format(arm["name"], id(fixture) % 100000)
     workdir = os.path.join(root, tag)
     binary = write_config(workdir, base_url, merge_model, api_key, "merge")
@@ -225,6 +275,13 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
         "--merge",
         "--json",
     ]
+    if goot_timeout:
+        # goot's own per-request timeout. Its default is 120s, which a
+        # loaded local server can exceed: curl then gives up with exit
+        # 28 and the merge silently falls back to a single branch. The
+        # harness timeout is a different thing (it bounds the whole
+        # cell), so both are set.
+        args.extend(["--timeout", str(goot_timeout)])
     if not arm["objection"]:
         args.append("--no-objection")
     offset = arm.get("offset", 0)
@@ -245,6 +302,12 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
     # The proxy's free model falls back to a model that is gone (404), so
     # one transient failure is retried. Every attempt is counted, so the
     # report can say how flaky the transport was.
+    #
+    # A DEGRADED merge (the merge fell back to a single branch because
+    # one of its model calls timed out) is ALSO retried: it is a
+    # transport failure of the merge, not a quality outcome of the arm.
+    # Retrying it keeps the pairing fair — every arm must get the same
+    # number of chances, or the arms are not comparable.
     while attempts < MERGE_ATTEMPTS:
         attempts += 1
         try:
@@ -254,7 +317,6 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
             stdout, stderr, code = "", "timeout after {}s".format(timeout), -1
         try:
             payload = json.loads(stdout)
-            break
         except Exception:
             # Either a transport error or a reply that could not be read.
             # Both are mostly proxy flakiness, and both are random, so
@@ -264,6 +326,11 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
             if attempts < MERGE_ATTEMPTS:
                 continue
             break
+        # A degraded merge is not a clean measurement of the arm: retry.
+        if payload.get("merge_degraded") or payload.get("degraded"):
+            if attempts < MERGE_ATTEMPTS:
+                continue
+        break
     record["merge_elapsed_s"] = round(time.time() - started, 2)
     record["merge_attempts"] = attempts
     record["merge_exit"] = code
@@ -345,7 +412,13 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
 
     # ---- the judge: a different model family, a clean directory -----------
     judge_dir = os.path.join(root, tag + "-judge")
-    judge_bin = write_config(judge_dir, base_url, judge_model, api_key, "judge")
+    judge_bin = write_config(
+        judge_dir,
+        judge_base_url or base_url,
+        judge_model,
+        judge_api_key or api_key,
+        "judge",
+    )
 
     answer_path = os.path.join(judge_dir, "answer.txt")
     with open(answer_path, "w", encoding="utf-8") as handle:
@@ -363,7 +436,7 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
     judged = None
     judge_attempts = 0
     score_out, score_err, score_code = "", "", -1
-    while judge_attempts < MERGE_ATTEMPTS:
+    while judge_attempts < JUDGE_ATTEMPTS:
         judge_attempts += 1
         try:
             proc = subprocess.run(score_args, capture_output=True, text=True, timeout=timeout)
@@ -372,10 +445,18 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
             score_out, score_err, score_code = "", "timeout after {}s".format(timeout), -1
         try:
             judged = json.loads(score_out)
+            if judged.get("degraded"):
+                # A degraded judge row is a HEURISTIC score, not a
+                # judgement. It is a transport failure of the judge
+                # (a backend that is gone), so the run is retried
+                # instead of being recorded as a judgement.
+                judged = None
+                if judge_attempts < JUDGE_ATTEMPTS:
+                    continue
             break
         except Exception:
             judged = None
-            if judge_attempts < MERGE_ATTEMPTS:
+            if judge_attempts < JUDGE_ATTEMPTS:
                 continue
             break
     record["judge_attempts"] = judge_attempts
@@ -401,6 +482,9 @@ def run_once(fixture, arm, base_url, merge_model, judge_model, api_key, root, ti
     if rows:
         record["rubric_total"] = rows[0].get("total")
         record["rubric_dims"] = rows[0].get("dims") or {}
+        # Where the score came from. Only LLM_JUDGE is a judgement; the
+        # heuristic rows are dropped above, so this stays informative.
+        record["rubric_source"] = rows[0].get("source")
     return record
 
 
@@ -455,7 +539,7 @@ def holm(pvalues):
     return adjusted
 
 
-def summarise(records):
+def summarise(records, arms=None, pairs=None):
     by_arm = {}
     for record in records:
         if "error" in record:
@@ -464,7 +548,8 @@ def summarise(records):
 
     summary = {"arms": {}, "comparisons": []}
 
-    for arm in ARMS:
+    arms = arms or ARMS
+    for arm in arms:
         rows = by_arm.get(arm["name"], [])
         totals = [r["rubric_total"] for r in rows if r.get("rubric_total") is not None]
         retentions = [r["caveat_retention"] for r in rows if r.get("caveat_retention") is not None]
@@ -523,43 +608,43 @@ def summarise(records):
             "mcnemar_exact_p": mcnemar_exact(b, c),
         }
 
-    pairs = [
-        ("wide_vs_narrow_noobj", paired("w2-noobj", "w4-noobj", "rubric_total")),
-        ("wide_vs_narrow_obj", paired("w2-obj", "w4-obj", "rubric_total")),
-        ("objection_vs_none_narrow", paired("w2-noobj", "w2-obj", "rubric_total")),
-        ("objection_vs_none_wide", paired("w4-noobj", "w4-obj", "rubric_total")),
+    # The comparisons are given by the caller: which arms to compare,
+    # and under which name. Hard-coding them would freeze the old
+    # 4-branch arm set into the harness.
+    pairs = pairs or [
+        ("wide_vs_narrow_noobj", ("w2-noobj", "w4-noobj")),
+        ("wide_vs_narrow_obj", ("w2-obj", "w4-obj")),
+        ("objection_vs_none_narrow", ("w2-noobj", "w2-obj")),
+        ("objection_vs_none_wide", ("w4-noobj", "w4-obj")),
     ]
-    summary["rubric_total_sign_tests"] = {name: result for name, result in pairs}
+
+    summary["rubric_total_sign_tests"] = {
+        name: paired(a, b, "rubric_total") for name, (a, b) in pairs
+    }
     summary["rubric_total_sign_tests_holm"] = holm(
-        {name: result["p"] for name, result in pairs}
+        {name: result["p"] for name, result in summary["rubric_total_sign_tests"].items()}
     )
 
-    retention_pairs = [
-        ("wide_vs_narrow_noobj", paired("w2-noobj", "w4-noobj", "caveat_retention")),
-        ("wide_vs_narrow_obj", paired("w2-obj", "w4-obj", "caveat_retention")),
-        ("objection_vs_none_narrow", paired("w2-noobj", "w2-obj", "caveat_retention")),
-        ("objection_vs_none_wide", paired("w4-noobj", "w4-obj", "caveat_retention")),
-    ]
-    summary["caveat_retention_sign_tests"] = {name: result for name, result in retention_pairs}
+    summary["caveat_retention_sign_tests"] = {
+        name: paired(a, b, "caveat_retention") for name, (a, b) in pairs
+    }
     summary["caveat_retention_sign_tests_holm"] = holm(
-        {name: result["p"] for name, result in retention_pairs}
+        {
+            name: result["p"]
+            for name, result in summary["caveat_retention_sign_tests"].items()
+        }
     )
 
     # The branch count that went into the merge: the confound. A wider
     # shortlist leaves fewer survivors to merge, so a lower score there
     # can be a consequence of the kill rate rather than of a better kill.
     summary["confound_merged_branches"] = {
-        "w2-noobj": summary["arms"]["w2-noobj"]["merged_branches_mean"],
-        "w2-obj": summary["arms"]["w2-obj"]["merged_branches_mean"],
-        "w4-noobj": summary["arms"]["w4-noobj"]["merged_branches_mean"],
-        "w4-obj": summary["arms"]["w4-obj"]["merged_branches_mean"],
+        name: summary["arms"][name]["merged_branches_mean"]
+        for name in summary["arms"]
     }
 
     summary["comparisons_binary"] = [
-        paired_binary("w2-noobj", "w4-noobj", "merge_degraded"),
-        paired_binary("w2-obj", "w4-obj", "merge_degraded"),
-        paired_binary("w2-noobj", "w2-obj", "merge_degraded"),
-        paired_binary("w4-noobj", "w4-obj", "merge_degraded"),
+        paired_binary(a, b, "merge_degraded") for _, (a, b) in pairs
     ]
     return summary
 
@@ -576,12 +661,58 @@ def main():
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--parallel", type=int, default=2)
+    parser.add_argument(
+        "--goot-timeout",
+        type=int,
+        default=None,
+        help="goot's own per-request timeout (its default is 120s, which "
+             "a loaded local server can exceed)",
+    )
     parser.add_argument("--out", required=True)
     parser.add_argument("--keep-root", default=None)
+    parser.add_argument(
+        "--arms",
+        default=None,
+        help="arm list: name:width:offset:objection, comma separated. "
+             "Default: the historical 4-branch arm set.",
+    )
+    parser.add_argument(
+        "--pairs",
+        default=None,
+        help="comparison list: name=armA|armB, comma separated. "
+             "Default: the historical four comparisons.",
+    )
+    parser.add_argument(
+        "--judge-base-url",
+        default=None,
+        help="a different server for the judge (a different model family)",
+    )
+    parser.add_argument("--judge-api-key", default=None)
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="skip (fixture, arm, repeat) cells that are already in --out",
+    )
     args = parser.parse_args()
 
     global GOOT_BIN
     GOOT_BIN = os.path.abspath(args.goot)
+
+    arms = parse_arm_spec(args.arms) if args.arms else ARMS
+
+    pairs = None
+    if args.pairs:
+        pairs = []
+        for chunk in args.pairs.split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            name, _, ab = chunk.partition("=")
+            # The arm names contain dashes and the list is comma
+            # separated, so the two arms are separated by a pipe:
+            # `name=armA|armB`.
+            a, _, b = ab.partition("|")
+            pairs.append((name.strip(), (a.strip(), b.strip())))
 
     fixtures = [load_fixture(path) for path in args.fixture]
     for path, fixture in zip(args.fixture, fixtures):
@@ -601,9 +732,30 @@ def main():
     jobs = []
     for fixture_index, fixture in enumerate(fixtures):
         for repeat in range(args.repeats):
-            order = ARMS[repeat % len(ARMS):] + ARMS[: repeat % len(ARMS)]
+            order = arms[repeat % len(arms):] + arms[: repeat % len(arms)]
             for slot, arm in enumerate(order):
                 jobs.append((fixture_index, fixture, repeat, slot, arm))
+
+    # Resume: a cell that is already in the output file is not run again.
+    # The key is (fixture, repeat, arm): the fixture index is stable as
+    # long as the --fixture order is stable, so the key is checked
+    # against the file that was written with the same order.
+    done = set()
+    if args.resume and os.path.exists(args.out):
+        with open(args.out, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                if "fixture" in row and "repeat" in row and "arm" in row:
+                    done.add((row["fixture"], row["repeat"], row["arm"]))
+        print("resume: {} cells already in {}".format(len(done), args.out), file=sys.stderr)
+    if done:
+        jobs = [j for j in jobs if (j[0], j[2], j[4]["name"]) not in done]
 
     def job(args_tuple):
         fixture_index, fixture, repeat, slot, arm = args_tuple
@@ -611,6 +763,9 @@ def main():
             fixture, arm, args.base_url, args.merge_model, args.judge_model,
             args.api_key, os.path.join(root, "f{}-r{}".format(fixture_index, repeat)),
             args.timeout,
+            judge_base_url=args.judge_base_url,
+            judge_api_key=args.judge_api_key,
+            goot_timeout=args.goot_timeout,
         )
         record["repeat"] = repeat
         record["fixture"] = fixture_index
@@ -634,13 +789,39 @@ def main():
                 file=sys.stderr,
             )
 
-    summary = summarise(records)
+    # The summary covers the whole file, not just this run: a resumed run
+    # must still summarise the cells it skipped.
+    all_records = list(records)
+    if args.resume and os.path.exists(args.out):
+        with open(args.out, "r", encoding="utf-8") as handle:
+            all_records = []
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    all_records.append(json.loads(line))
+                except Exception:
+                    continue
+
+    summary = summarise(all_records, arms=arms, pairs=pairs)
     summary["config"] = {
         "merge_model": args.merge_model,
         "judge_model": args.judge_model,
+        "merge_base_url": args.base_url,
+        "judge_base_url": args.judge_base_url or args.base_url,
         "repeats": args.repeats,
         "fixtures": args.fixture,
+        "arms": arms,
         "caveat_retention_floor": CAVEAT_RETENTION_FLOOR,
+        # The measurement conditions. These are part of the result: a
+        # different concurrency or a different per-request timeout is a
+        # different measurement.
+        "parallel": args.parallel,
+        "cell_timeout_s": args.timeout,
+        "goot_timeout_s": args.goot_timeout,
+        "merge_attempts": MERGE_ATTEMPTS,
+        "judge_attempts": JUDGE_ATTEMPTS,
     }
     summary_path = args.out.replace(".jsonl", "-summary.json")
     with open(summary_path, "w", encoding="utf-8") as handle:
