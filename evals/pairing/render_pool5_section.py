@@ -101,9 +101,10 @@ def main():
         os.path.basename(args.raw), raw_sha, total, duplicates))
     w("")
     w("| arm | cell đo | usable | mất transport | không có câu trả lời | "
-      "availability [95 % CI] | utility (TB) | utility (chỉ câu có đáp án) | "
+      "coverage (đo được / tổng) | availability [95 % CI] | "
+      "utility (TB) | utility (chỉ câu có đáp án) | "
       "caveat retention | n_killed TB | kept TB |")
-    w("|---|---|---|---|---|---|---|---|---|---|---|")
+    w("|---|---|---|---|---|---|---|---|---|---|---|---|")
     stats = {}
     for arm in ARMS:
         rws = by_arm.get(arm, [])
@@ -127,6 +128,7 @@ def main():
         stats[arm] = {
             "n": len(rws), "usable": len(usable), "lost": lost,
             "no_answer": no_ans, "availability": avail,
+            "coverage": (100.0 * len(usable) / len(rws)) if rws else 0.0,
             "avail_ci": (None if lo is None else 100 * lo,
                          None if hi is None else 100 * hi),
             "utility": um, "utility_ci": (ulo, uhi),
@@ -136,8 +138,9 @@ def main():
             "kept": (sum(kept) / len(kept)) if kept else None,
         }
         s = stats[arm]
-        w("| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+        w("| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
             arm, s["n"], s["usable"], s["lost"], s["no_answer"],
+            pct(s["coverage"]),
             "{} [{}, {}]".format(
                 pct(avail),
                 fmt(s["avail_ci"][0], 1), fmt(s["avail_ci"][1], 1)),

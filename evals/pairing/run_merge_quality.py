@@ -154,6 +154,8 @@ MERGE_ATTEMPTS = 3
 # failure, not a judgement — a degraded judge row is NOT a score, and
 # dropping it would silently shrink the sample.
 JUDGE_ATTEMPTS = 4
+# Seconds to wait before a judge retry, multiplied by the attempt number.
+JUDGE_BACKOFF_S = 3.0
 
 
 # --------------------------------------------------------------------------
@@ -438,6 +440,12 @@ def run_once(
     score_out, score_err, score_code = "", "", -1
     while judge_attempts < JUDGE_ATTEMPTS:
         judge_attempts += 1
+        if judge_attempts > 1:
+            # The judge backend answers in a couple of seconds when it
+            # works and fails fast when it does not. Four attempts with
+            # no gap between them are four attempts against the same
+            # bad moment. A short backoff spreads them out.
+            time.sleep(JUDGE_BACKOFF_S * judge_attempts)
         try:
             proc = subprocess.run(score_args, capture_output=True, text=True, timeout=timeout)
             score_out, score_err, score_code = proc.stdout, proc.stderr, proc.returncode
