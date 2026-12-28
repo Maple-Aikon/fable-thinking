@@ -1,0 +1,6 @@
+# the frozen fixture data is committed; the tools that made it are not
+goot
+goot-config.json
+.goot-config.json
+solve.err
+*.log

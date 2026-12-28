@@ -1,0 +1,8 @@
+{
+  "generated": "2026-12-28T08:05:25+0700",
+  "branches": 5,
+  "keep": 2,
+  "model": "qwenai",
+  "base_url": "http://192.168.1.87:8087/v1",
+  "note": "branches and scores are model-dependent ground truth; the judge that wrote `scores` is the same family used elsewhere in the audit."
+}
