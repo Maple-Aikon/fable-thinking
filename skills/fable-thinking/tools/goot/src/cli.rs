@@ -1102,7 +1102,14 @@ fn cmd_score(options: &Options, settings: &config::Config, settings_path: &Path)
         let branch_ids: Vec<String> = branches.iter().map(|b| b.id.clone()).collect();
         match crate::judge::parse_judge_file(Path::new(path), &branch_ids) {
             Ok(result) => {
-                judge_name = Some(result.judge);
+                judge_name = Some(result.judge.clone());
+                // The notice names where the scores came from, and only
+                // now: the file parsed, so it IS the source. A judge file
+                // that did not parse must not get a success notice.
+                eprintln!(
+                    "goot score: the scores come from the supplied judge file ({}).",
+                    result.judge
+                );
                 (result.scores, result.degraded)
             }
             Err(err) => {
@@ -1219,7 +1226,16 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
         let branch_ids: Vec<String> = branches.iter().map(|b| b.id.clone()).collect();
         match crate::judge::parse_judge_file(Path::new(path), &branch_ids) {
             Ok(result) => {
-                judge_name = Some(result.judge);
+                judge_name = Some(result.judge.clone());
+                // Same as in cmd_score: the notice goes out only once the
+                // file has parsed. The judge file supplies the SCORES; the
+                // merged answer is still written by a model, and the run
+                // says so below if there is none.
+                eprintln!(
+                    "goot merge: the scores come from the supplied judge file ({}). \
+                     It supplies the scores, not the merged answer.",
+                    result.judge
+                );
                 // The file lists the scores in the order of the branches; the
                 // merge keeps the best ones, so they are ranked here first.
                 let mut scores = result.scores;
@@ -1324,9 +1340,7 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
                      supply the merge."
                 );
             } else {
-                eprintln!(
-                    "goot merge: offline — returning the highest scoring candidate unmerged"
-                );
+                eprintln!("goot merge: offline — returning the highest scoring candidate unmerged");
             }
             kept[0].1.clone()
         }
@@ -1782,8 +1796,8 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
     // makes the survivor set a function of the ordering too.
     let explicit_ids: Option<Vec<String>> = match options.shortlist_set.as_ref() {
         Some(ids) => Some(ids.clone()),
-        None if options.decision_only => {
-            Some(engine::build_shortlist_range(
+        None if options.decision_only => Some(
+            engine::build_shortlist_range(
                 &frozen.scores,
                 &frozen.branches,
                 width,
@@ -1792,8 +1806,8 @@ fn cmd_replay(options: &Options, settings: &config::Config, settings_path: &Path
             )
             .iter()
             .map(|c| c.id.clone())
-            .collect())
-        }
+            .collect(),
+        ),
         None => None,
     };
 

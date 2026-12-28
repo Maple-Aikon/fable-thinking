@@ -153,7 +153,7 @@ pub fn init_notice(path: &Path) -> String {
 pub fn init_notice_offline(path: &Path, command: &str) -> String {
     format!(
         "goot: initialized {}\n\
-         goot: \"api_key\" is empty, so {command} runs offline — the heuristic scorer, not a model judge.\n\
+         goot: \"api_key\" is empty, so {command} runs without calling a model.\n\
          goot: set \"api_key\" in that file (\"base_url\" and \"model\" already have defaults) to let a model judge it.",
         path.display()
     )
