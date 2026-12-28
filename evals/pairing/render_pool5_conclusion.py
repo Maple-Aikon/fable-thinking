@@ -168,7 +168,7 @@ def main(raw_path):
     rows, dupes = dedupe(load(raw_path))
     arms = per_arm(rows)
 
-    print("#### 3.2f.12.1 — Kết quả lô pool-5 và cách đọc\n")
+    print("##### Cách đọc các con số\n")
     print("*(sinh tự động bởi `evals/pairing/render_pool5_section.py` và "
           "`render_pool5_conclusion.py` từ file raw; không số nào gõ tay)*\n")
 
