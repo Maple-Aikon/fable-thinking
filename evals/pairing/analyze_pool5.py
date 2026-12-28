@@ -34,6 +34,25 @@ def sign_test_p(diffs):
     return min(1.0, 2.0 * tail), n
 
 
+def holm(pvalues):
+    """Holm-Bonferroni adjusted p-values.
+
+    The section compares many arm pairs, so an unadjusted p of 0.03 on
+    one of fifteen comparisons is what you expect by chance alone.
+    The adjusted value is what says whether the finding survives the
+    number of comparisons it was chosen from.
+    """
+    order = sorted(range(len(pvalues)), key=lambda i: pvalues[i])
+    adjusted = [0.0] * len(pvalues)
+    running = 0.0
+    m = len(pvalues)
+    for rank, idx in enumerate(order):
+        value = min(1.0, (m - rank) * pvalues[idx])
+        running = max(running, value)
+        adjusted[idx] = running
+    return adjusted
+
+
 def load(path):
     rows = []
     with open(path, "r", encoding="utf-8") as handle:
@@ -265,8 +284,9 @@ def main():
                     pairs.append(("{}_vs_{}".format(a, b), a, b))
 
     print("\n== paired comparisons (utility; no answer = 0)")
-    print("{:<26} {:>5} {:>5} {:>10} {:>10} {:>9} {:>10}".format(
-        "comparison", "n", "tie", "mean_diff", "pos/neg", "sign_p", "p_both"))
+    print("{:<26} {:>5} {:>5} {:>10} {:>10} {:>9} {:>9} {:>10} {:>12}".format(
+        "comparison", "n", "tie", "mean_diff", "pos/neg", "sign_p", "p_holm",
+        "p_both", "ci95_diff"))
     results = {}
     for name, arm_a, arm_b in pairs:
         ia, ib = index(arm_a), index(arm_b)
@@ -301,9 +321,21 @@ def main():
             "n_zero": sum(1 for d in diffs_all if d == 0),
         }
         r = results[name]
-        print("{:<26} {:>5} {:>5} {:>10.2f} {:>10} {:>9.6f} {:>10.6f}".format(
+
+    # Holm over the comparisons that were actually run: with fifteen
+    # arm pairs, an unadjusted p of 0.03 is what chance alone gives.
+    names = list(results)
+    adjusted = holm([results[n]["sign_p"] for n in names])
+    for name, adj in zip(names, adjusted):
+        results[name]["sign_p_holm"] = adj
+
+    for name in names:
+        r = results[name]
+        print("{:<26} {:>5} {:>5} {:>10.2f} {:>10} {:>9.6f} {:>9.6f} {:>10.6f} {:>12}".format(
             name, r["n_pairs"], r["n_zero"], r["mean_diff"] or 0.0,
-            "{}/{}".format(r["n_pos"], r["n_neg"]), r["sign_p"], r["sign_p_both_answered"]))
+            "{}/{}".format(r["n_pos"], r["n_neg"]), r["sign_p"],
+            r["sign_p_holm"], r["sign_p_both_answered"],
+            "[{:.2f}, {:.2f}]".format(r["mean_diff_ci95"][0], r["mean_diff_ci95"][1])))
 
     # Per-fixture utility table for the width ladder.
     print("\n== utility by fixture x arm")

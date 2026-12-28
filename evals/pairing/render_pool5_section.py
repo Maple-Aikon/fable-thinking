@@ -24,7 +24,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from analyze_pool5 import (  # noqa: E402
-    cell_utility, dedupe, load, mean_ci, sign_test_p, wilson_ci,
+    cell_utility, dedupe, holm, load, mean_ci, sign_test_p, wilson_ci,
 )
 
 PAIRS = [
@@ -153,8 +153,8 @@ def main():
 
     w("")
     w("| so sánh (arm A − arm B) | cặp | bằng | Δ utility TB | A cao hơn / B cao hơn | "
-      "sign p | Δ trên cặp có đáp án ở cả hai | p |")
-    w("|---|---|---|---|---|---|---|---|")
+      "sign p | **sign p (Holm)** | Δ trên cặp có đáp án ở cả hai | p |")
+    w("|---|---|---|---|---|---|---|---|---|")
     pair_rows = []
     for name, arm_a, arm_b in PAIRS:
         diffs = []
@@ -180,12 +180,20 @@ def main():
             "mean_both": dmb, "p_both": p_both,
         })
         r = pair_rows[-1]
-        w("| `{}` (`{}` − `{}`) | {} | {} | {} [{}, {}] | {} / {} | {} | {} | {} |".format(
-            name, arm_a, arm_b, r["n"], r["zero"],
+        pair_rows[-1]["row"] = ""
+
+    # Holm over the nine pre-registered comparisons: an unadjusted
+    # p of 0.03 on one of nine is what chance alone gives.
+    adjusted = holm([r["p"] for r in pair_rows])
+    for r, adj in zip(pair_rows, adjusted):
+        r["p_holm"] = adj
+    for r in pair_rows:
+        w("| `{}` (`{}` − `{}`) | {} | {} | {} [{}, {}] | {} / {} | {} | **{}** | {} | {} |".format(
+            r["name"], r["a"], r["b"], r["n"], r["zero"],
             fmt(r["mean"]), fmt(r["ci"][0]), fmt(r["ci"][1]),
-            r["pos"], r["neg"], p_text(r["p"]),
-            "{} (n={})".format(fmt(r["mean_both"]), r["n_both"]) if diffs_both else "—",
-            p_text(r["p_both"]) if diffs_both else "—",
+            r["pos"], r["neg"], p_text(r["p"]), p_text(r["p_holm"]),
+            "{} (n={})".format(fmt(r["mean_both"]), r["n_both"]) if r["n_both"] else "—",
+            p_text(r["p_both"]) if r["n_both"] else "—",
         ))
 
     w("")
