@@ -313,6 +313,39 @@ pub fn run_at(args: Vec<String>, config_path: PathBuf) -> i32 {
         return 2;
     }
 
+    // --judge is only meaningful where a score is produced: "score" and
+    // "merge". Every other command would swallow the flag and then do
+    // something else — a silent no-op that reads as "the judge was used".
+    // A flag that changes nothing must say so.
+    if let Some(path) = &options.judge_file {
+        if !matches!(
+            command.as_str(),
+            "" | "help" | "version" | "score" | "merge"
+        ) {
+            eprintln!(
+                "goot: --judge is not available for '{}'.\n\
+                 A judge file supplies scores, and only the commands that score branches read it: \
+`goot score` and `goot merge`.\n\
+                 For the other commands, score the branches with `goot score --judge <file> --json` \
+and pass the result on.",
+                command
+            );
+            return 2;
+        }
+        if options.no_llm {
+            eprintln!(
+                "goot: --judge and --no-llm contradict each other.\n\
+                 A judge file is a score produced outside this binary; --no-llm says this binary \
+must not call a model. Both together are a mistake, not a request."
+            );
+            return 2;
+        }
+        if path.trim().is_empty() {
+            eprintln!("goot: --judge needs a path to a judge file.");
+            return 2;
+        }
+    }
+
     // First run: create the config file next to the binary.
     // The commands that can still do their work without a model: they score
     // with the heuristic. The ones that cannot (a fan-out writes its branches,
@@ -1066,10 +1099,6 @@ fn cmd_score(options: &Options, settings: &config::Config, settings_path: &Path)
     // with its own model. No model call here, so no key is needed.
     let judge_name: Option<String>;
     let (scores, degraded) = if let Some(path) = &options.judge_file {
-        if options.no_llm {
-            eprintln!("goot score: --judge and --no-llm contradict each other.");
-            return 2;
-        }
         let branch_ids: Vec<String> = branches.iter().map(|b| b.id.clone()).collect();
         match crate::judge::parse_judge_file(Path::new(path), &branch_ids) {
             Ok(result) => {
@@ -1179,25 +1208,55 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
         })
         .collect();
 
-    let (scores, mut degraded) = match client.as_ref() {
-        Some(client) => match engine::score_branches(client, &config, &branches) {
-            Ok(result) => result,
+    // A judge file: the candidates were scored outside this binary, by an
+    // agent with its own model. It replaces the SCORING stage only — the
+    // merge itself is still written by a model, and the tool says so when
+    // there is none. A judge file never turns a merge into "pick the
+    // highest score": that would be a different command wearing this one's
+    // name.
+    let judge_name: Option<String>;
+    let (scores, mut degraded) = if let Some(path) = &options.judge_file {
+        let branch_ids: Vec<String> = branches.iter().map(|b| b.id.clone()).collect();
+        match crate::judge::parse_judge_file(Path::new(path), &branch_ids) {
+            Ok(result) => {
+                judge_name = Some(result.judge);
+                // The file lists the scores in the order of the branches; the
+                // merge keeps the best ones, so they are ranked here first.
+                let mut scores = result.scores;
+                scores.sort_by(|a, b| {
+                    b.total
+                        .partial_cmp(&a.total)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                (scores, result.degraded)
+            }
             Err(err) => {
-                eprintln!(
-                    "goot merge: the model call failed ({}), falling back to the offline scorer",
-                    err
-                );
+                eprintln!("goot merge: {}", err);
+                return 2;
+            }
+        }
+    } else {
+        judge_name = None;
+        match client.as_ref() {
+            Some(client) => match engine::score_branches(client, &config, &branches) {
+                Ok(result) => result,
+                Err(err) => {
+                    eprintln!(
+                        "goot merge: the model call failed ({}), falling back to the offline scorer",
+                        err
+                    );
+                    (heuristic_scores(&config, &branches), true)
+                }
+            },
+            None => {
+                if !options.no_llm {
+                    eprintln!(
+                        "goot merge: no \"api_key\" in {} — merging offline",
+                        settings_path.display()
+                    );
+                }
                 (heuristic_scores(&config, &branches), true)
             }
-        },
-        None => {
-            if !options.no_llm {
-                eprintln!(
-                    "goot merge: no \"api_key\" in {} — merging offline",
-                    settings_path.display()
-                );
-            }
-            (heuristic_scores(&config, &branches), true)
         }
     };
 
@@ -1253,13 +1312,35 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
             }
         }
         None => {
+            // No model to write the merged answer. The best candidate is
+            // returned, and it is NOT a merge: the tool says so, and the run
+            // is degraded. A judge file does not change this — it supplies
+            // the scores, not the synthesis.
             degraded = true;
-            eprintln!("goot merge: offline — returning the highest scoring candidate unmerged");
+            if options.judge_file.is_some() {
+                eprintln!(
+                    "goot merge: no model to write the merged answer — returning the highest \
+                     scoring candidate unmerged. The judge file supplied the scores; it cannot \
+                     supply the merge."
+                );
+            } else {
+                eprintln!(
+                    "goot merge: offline — returning the highest scoring candidate unmerged"
+                );
+            }
             kept[0].1.clone()
         }
     };
 
     let report = floor::check(&config.ask, &answer);
+    let mut trace = vec![format!(
+        "merge: kept {} of {}",
+        kept.len(),
+        candidates.len()
+    )];
+    if let Some(name) = &judge_name {
+        trace.push(format!("merge: scored by the outside judge {}", name));
+    }
     let pipeline = Pipeline {
         config: config.clone(),
         branches,
@@ -1268,24 +1349,21 @@ fn cmd_merge(options: &Options, settings: &config::Config, settings_path: &Path)
         kept_ids,
         answer: answer.clone(),
         floor: Some(report),
-        trace: vec![format!(
-            "merge: kept {} of {}",
-            kept.len(),
-            candidates.len()
-        )],
+        trace,
         degraded,
         prompt_tokens,
         completion_tokens,
         llm_label: client
             .as_ref()
             .map(|c| c.label())
+            .or_else(|| judge_name.clone())
             .unwrap_or_else(|| "none".to_string()),
     };
 
     emit_pipeline(&pipeline, options);
     if pipeline.degraded && !options.allow_degraded {
         eprintln!(
-            "goot merge: degraded — the answer was not merged by a judge. Pass --allow-degraded to accept the result anyway."
+            "goot merge: degraded — the answer was not merged by a model. Pass --allow-degraded to accept the result anyway."
         );
         return 3;
     }
