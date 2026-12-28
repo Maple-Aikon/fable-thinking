@@ -751,8 +751,17 @@ def main():
                     row = json.loads(line)
                 except Exception:
                     continue
-                if "fixture" in row and "repeat" in row and "arm" in row:
-                    done.add((row["fixture"], row["repeat"], row["arm"]))
+                if "fixture" not in row or "repeat" not in row or "arm" not in row:
+                    continue
+                # A cell that was LOST (transport error, or a judge that
+                # could not deliver a judgement) is not done: it must be
+                # measured again, or the sample silently shrinks to the
+                # cells that happened to succeed.
+                if row.get("error") or row.get("provider_failure"):
+                    continue
+                if row.get("rubric_total") is None and row.get("judge_exit") not in (0, None):
+                    continue
+                done.add((row["fixture"], row["repeat"], row["arm"]))
         print("resume: {} cells already in {}".format(len(done), args.out), file=sys.stderr)
     if done:
         jobs = [j for j in jobs if (j[0], j[2], j[4]["name"]) not in done]

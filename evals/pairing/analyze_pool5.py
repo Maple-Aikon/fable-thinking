@@ -64,6 +64,10 @@ def cell_utility(row):
         return None
     if row.get("judge_degraded"):
         return None
+    # The judge was consulted and could not deliver a judgement (its own
+    # run degraded). That is a lost measurement, not an answer of zero.
+    if row.get("rubric_total") is None and row.get("judge_exit") not in (0, None):
+        return None
     if row.get("no_answer") or row.get("merge_empty") or row.get("kept_empty"):
         return 0.0
     total = row.get("rubric_total")
@@ -111,13 +115,18 @@ def main():
     transport_errors = [r for r in rows if r.get("error")]
     judge_degraded = [r for r in rows if r.get("judge_degraded")]
     provider_failures = [r for r in rows if r.get("provider_failure")]
+    judge_lost = [r for r in rows
+                  if not r.get("error") and not r.get("provider_failure")
+                  and r.get("rubric_total") is None
+                  and r.get("judge_exit") not in (0, None)]
 
     by_arm = defaultdict(list)
     for row in rows:
         by_arm[row["arm"]].append(row)
 
-    print("== cells: {} total | transport-error {} | provider-failure {} | judge-degraded {}".format(
-        total_rows, len(transport_errors), len(provider_failures), len(judge_degraded)))
+    print("== cells: {} total | transport-error {} | provider-failure {} | judge-degraded {} | judge-lost {}".format(
+        total_rows, len(transport_errors), len(provider_failures),
+        len(judge_degraded), len(judge_lost)))
     for row in (transport_errors + provider_failures)[:8]:
         print("   lost:", row.get("arm"), row.get("fixture"),
               row.get("repeat"), str(row.get("error") or row.get("provider_failure"))[:90])
