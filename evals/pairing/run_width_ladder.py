@@ -89,7 +89,7 @@ RATE_LIMIT_WAIT = 45
 WIDTHS = (2, 3, 4)
 
 
-def load_fixture(path):
+def load_fixture(path, min_branches=4):
     """Read a frozen run and return the branches in score order."""
     with open(path, "r", encoding="utf-8") as handle:
         raw = json.load(handle)
@@ -100,8 +100,10 @@ def load_fixture(path):
     order = [s["branch_id"] for s in raw["scores"]]
     by_id = {b["id"]: b for b in raw["branches"]}
     ordered = [by_id[i] for i in order if i in by_id]
-    if len(ordered) < max(WIDTHS):
-        raise SystemExit("the fixture has fewer than four branches: {}".format(path))
+    if len(ordered) < min_branches:
+        raise SystemExit(
+            "the fixture has fewer than {} branches: {}".format(
+                min_branches, path))
     # NOTE: the whole pool is kept, not just the first max(WIDTHS) of it.
     # A pool of N branches with a shortlist of max(WIDTHS) leaves N - max(WIDTHS)
     # branches outside the shortlist — exactly the situation production is in
@@ -292,6 +294,10 @@ def main():
     ap.add_argument("--resume", action="store_true",
                     help="keep the cells already in --out and run only the missing ones")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--widths", default=",".join(str(w) for w in WIDTHS),
+                    help="the widths to run, comma separated. The widths of "
+                         "one cell are prefixes of one layout, so they share "
+                         "their first branches and their reading order.")
     ap.add_argument("--no-objection", action="store_true",
                     help="run the red team WITHOUT the scoring judge's "
                          "objection in its prompt (isolates the objection's "
@@ -312,10 +318,13 @@ def main():
     # layout. All cells are laid out one after the other and then shuffled,
     # so a slow drift of the proxy cannot line up with one cell of one
     # fixture.
+    widths = tuple(int(w) for w in args.widths.split(",") if w.strip())
+    if not widths:
+        raise SystemExit("--widths named no width")
     designs = []
     for raw_path in args.fixture:
         path = os.path.abspath(raw_path)
-        fixture = load_fixture(path)
+        fixture = load_fixture(path, min_branches=max(widths))
         ids = [b["id"] for b in fixture["branches"]]
         name = os.path.basename(os.path.dirname(path))
         designs.append((path, name, layouts(ids)))
@@ -324,7 +333,7 @@ def main():
     for path, name, layout_list in designs:
         for repeat in range(args.repeats):
             for layout_index, layout in enumerate(layout_list):
-                for width in WIDTHS:
+                for width in widths:
                     jobs.append((path, name, layout[:width], layout_index, width, repeat))
     random.Random(20261226).shuffle(jobs)
 
