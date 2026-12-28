@@ -48,6 +48,37 @@ def load(path):
     return rows
 
 
+def dedupe(rows):
+    """One row per (fixture, repeat, arm); the last USABLE row wins.
+
+    A re-measured cell is appended to the same raw file, so one cell can
+    appear twice: once lost to the transport, once measured. Taking the
+    first row would keep the lost one; taking the last blindly would
+    keep a lost row even when a good one follows it. So among the rows
+    of one cell the last row that carries a measurement wins; if none
+    carries one, the last row is kept and the cell counts as lost.
+
+    Returns (rows, duplicate_count).
+    """
+    groups = {}
+    order = []
+    for row in rows:
+        key = (row.get("fixture"), row.get("repeat"), row.get("arm"))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(row)
+    out = []
+    duplicates = 0
+    for key in order:
+        group = groups[key]
+        if len(group) > 1:
+            duplicates += len(group) - 1
+        usable = [r for r in group if cell_utility(r) is not None]
+        out.append(usable[-1] if usable else group[-1])
+    return out, duplicates
+
+
 def cell_utility(row):
     """Utility of one cell, by the report contract.
 
@@ -109,7 +140,8 @@ def main():
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
 
-    rows = load(args.raw)
+    raw_rows = load(args.raw)
+    rows, duplicates = dedupe(raw_rows)
     total_rows = len(rows)
 
     transport_errors = [r for r in rows if r.get("error")]
@@ -124,9 +156,9 @@ def main():
     for row in rows:
         by_arm[row["arm"]].append(row)
 
-    print("== cells: {} total | transport-error {} | provider-failure {} | judge-degraded {} | judge-lost {}".format(
-        total_rows, len(transport_errors), len(provider_failures),
-        len(judge_degraded), len(judge_lost)))
+    print("== cells: {} total (raw rows {}, duplicate rows {}) | transport-error {} | provider-failure {} | judge-degraded {} | judge-lost {}".format(
+        total_rows, len(raw_rows), duplicates, len(transport_errors),
+        len(provider_failures), len(judge_degraded), len(judge_lost)))
     for row in (transport_errors + provider_failures)[:8]:
         print("   lost:", row.get("arm"), row.get("fixture"),
               row.get("repeat"), str(row.get("error") or row.get("provider_failure"))[:90])

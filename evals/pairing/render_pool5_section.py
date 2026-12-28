@@ -15,6 +15,7 @@ counted separately and never becomes a zero.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -23,7 +24,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from analyze_pool5 import (  # noqa: E402
-    cell_utility, load, mean_ci, sign_test_p, wilson_ci,
+    cell_utility, dedupe, load, mean_ci, sign_test_p, wilson_ci,
 )
 
 PAIRS = [
@@ -65,9 +66,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("raw")
     parser.add_argument("--out")
+    parser.add_argument("--report", default=None,
+                        help="report markdown to splice the section into "
+                             "(between the 3.2f.12 markers)")
     args = parser.parse_args()
 
-    rows = load(args.raw)
+    raw_rows = load(args.raw)
+    rows, duplicates = dedupe(raw_rows)
+    raw_sha = hashlib.sha256(open(args.raw, "rb").read()).hexdigest()
     total = len(rows)
     transport = [r for r in rows if r.get("error")]
     provider = [r for r in rows if r.get("provider_failure")]
@@ -91,6 +97,9 @@ def main():
     out = []
     w = out.append
 
+    w("<!-- pool5-batch: raw={} sha256={} cells={} dupes={} -->".format(
+        os.path.basename(args.raw), raw_sha, total, duplicates))
+    w("")
     w("| arm | cell đo | usable | mất transport | không có câu trả lời | "
       "availability [95 % CI] | utility (TB) | utility (chỉ câu có đáp án) | "
       "caveat retention | n_killed TB | kept TB |")
@@ -177,9 +186,11 @@ def main():
         ))
 
     w("")
-    w("**Tổng kết lô:** {} cell, {} lỗi transport, {} merge/provider failure, "
+    w("**Tổng kết lô:** {} cell (file raw: {} dòng, {} dòng trùng đã gộp), "
+      "{} lỗi transport, {} merge/provider failure, "
       "{} mất judge, {} judge degraded ⇒ **{} cell đo được**.".format(
-          total, len(transport), len(provider), len(judge_lost),
+          total, len(raw_rows), duplicates,
+          len(transport), len(provider), len(judge_lost),
           len(judge_degraded),
           sum(1 for r in rows if cell_utility(r) is not None)))
 
@@ -187,7 +198,42 @@ def main():
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.write(text)
+    if args.report:
+        splice_into_report(args.report, text)
     print(text)
+
+
+BEGIN_MARK = "<!-- 3.2f.12 RESULTS BEGIN -->"
+END_MARK = "<!-- 3.2f.12 RESULTS END -->"
+
+
+def splice_into_report(path, text):
+    """Replace the RESULTS block of the report, or insert it if absent.
+
+    Replacing, never appending: a section appended twice is a report
+    that says two different things about the same batch. The block
+    between the results markers holds the tables only - the
+    pre-registration above it is written by hand, on purpose, and must
+    survive the regeneration untouched.
+    """
+    with open(path, "r", encoding="utf-8") as handle:
+        report = handle.read()
+    block = "{}\n{}\n{}\n".format(BEGIN_MARK, text.rstrip("\n"), END_MARK)
+    if BEGIN_MARK in report and END_MARK in report:
+        head, _, rest = report.partition(BEGIN_MARK)
+        _, _, tail = rest.partition(END_MARK)
+        # The block ends with its own newline; the tail starts with the
+        # newlines that followed the old marker. Drop the extra ones so
+        # that running the renderer twice gives the same file twice.
+        report = head + block + tail.lstrip("\n")
+    elif BEGIN_MARK in report:
+        head, _, tail = report.partition(BEGIN_MARK)
+        report = head + block + tail
+    else:
+        report = report.rstrip("\n") + "\n\n" + block
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(report)
+    print("[spliced into {}]".format(path))
 
 
 if __name__ == "__main__":
