@@ -66,6 +66,71 @@ task types and the deterministic scorer: `references/tree-of-thoughts.md`,
 - **Unverified merge** — the merged answer asserts more than any branch did.
   A merge may select and connect; it may not invent.
 
+### Which command, and what happens without a key
+
+Twelve commands. The question you actually face is rarely "what does this
+command do" — it is "**which one do I run, and what do I do when there is no
+model**". This table answers both. The exit codes and messages below were
+measured on the shipped binary, not inferred from the source.
+
+**Without `api_key` in `goot-config.json`:**
+
+| Command | Needs a model | Without a key | Exit | What to do instead |
+|---|---|---|---|---|
+| `solve` | yes — every branch is written by the model | refuses: "needs a model"; with `--no-llm`, "there is nothing to fan out" | 2 | write the branches yourself, then `goot score --candidate a.md --candidate b.md` — the scores are **heuristic**, and the tool says so |
+| `graph` | yes — every node is written *and* judged by the model | refuses: "needs a model … there is no offline version of this search" | 2 | nothing offline exists; `references/routing.md` has the by-hand topology |
+| `score` | yes, unless `--judge` | scores heuristically, `degraded: true`, "no usable judge was consulted" | 3 | `goot score --judge <file>` — an outside judge's scores need no key, and the run is **not** degraded |
+| `merge` | yes — the synthesis is written by the model | returns the **highest-scoring candidate, unmerged**, `degraded: true` | 3 | same as `score`: `--judge <file>` for the scores. The merge itself still needs a model |
+| `replay` | yes — the red team *is* the model | refuses: "a replay runs the red team only, but the red team is the model" | 2 | `goot rank --scores … --killed …` replays the pruning half offline |
+| `rank` | no | works | 0 | — |
+| `floor` | no | works | 0 | — |
+| `rubric` | no | works | 0 | — |
+| `selftest` | no | works | 0 | — |
+| `score-thoughts` | no | works (stdin batch) | 0 | — |
+| `validate` | no | works | 0 pass / 1 fail / 2 unusable spec | — |
+| `shape` | no | works on a run artifact | 0 (2 on a file that carries no shape) | — |
+
+**The rules that fall out of it.**
+
+1. **Offline is not the same as judged.** `rank`, `floor`, `rubric`,
+   `score-thoughts`, `validate`, `shape` and `selftest` are deterministic and
+   need no key — they never claim a judgement. `score` and `merge` without a
+   key fall back to the **heuristic scorer**, and the tool marks the run
+   `degraded: true` and exits 3 so a script cannot mistake it for a real
+   verdict. Never present a heuristic row as a judgement; the table labels
+   every row `HEURISTIC` or `LLM_JUDGE` for exactly this reason.
+2. **`--allow-degraded` turns exit 3 into exit 0** and nothing else. The run
+   is still `degraded: true` in the JSON. It is a way to accept the result in
+   a pipeline, not a way to make the result better.
+3. **`--judge` is a score, not a merge.** `goot score --judge <file>` and
+   `goot merge --judge <file>` both take the scores from the file — no key
+   needed, and the rows are labelled `LLM_JUDGE`. But `merge` still needs a
+   model to *write* the merged answer. With a judge file and no model, it
+   says so: "the judge file supplied the scores; it cannot supply the
+   merge", and it returns the best candidate **unmerged** (exit 3). A merge
+   that never merged is not a merge; the tool will not pretend otherwise.
+4. **`--judge` on a command that does not score is an error, not a no-op.**
+   `goot rank --judge x.json` exits 2 with "—judge is not available for
+   'rank'". A flag that changes nothing must say so, or it reads as "the
+   judge was used".
+5. **A judge file must score every branch.** A missing score, a score for an
+   unknown branch, a missing dimension or an unknown dimension is an error
+   (exit 2) — never a silent zero and never a silent drop. The file may name
+   branches (`branch_id`) or not; without a name the scores bind **by
+   position**, in the order the candidates were given.
+6. **`solve --no-llm` is not "solve offline".** It exits 2 and points at
+   `--candidate`. There is no offline fan-out: without a model there are no
+   branches to fan out to.
+
+**Exit codes, in one place.**
+
+| Code | Meaning |
+|---|---|
+| 0 | the run did what it was asked, and its output is what it claims |
+| 1 | the command ran and the answer **failed** its check (`validate`: the text breaks the spec; `merge`: nothing survived pruning) |
+| 2 | the command could not run: a missing flag, an unreadable file, an unusable spec, a contradictory flag pair, or a missing model |
+| 3 | the command ran but **degraded**: a stage fell back to the heuristic, or no model was available. `--allow-degraded` makes it 0 |
+
 ## The graph of operations (the pipeline, in order)
 
 Each operation has one job. Skipping one is a decision — name it, do not skip
@@ -299,9 +364,10 @@ into exit `0`; the honest use of it is the third.
 
 **A replay never re-scores.** The scores it reads are the original run's. If
 you want the merged answer judged, judge it yourself and hand the judgement
-over as a judge file — `goot merge` would score what it merges with the
-judge it always used, which gives the merged answer a fresh score from a
-judge that has already seen the branches it is judging.
+over as a judge file — `goot merge --judge <file>` scores what it merges with
+**your** judge, rather than with the judge it always used, which would give
+the merged answer a fresh score from a judge that has already seen the
+branches it is judging.
 
 **Reading a replay against another replay.** Compare the *kills* first, then
 the *survivors*: a red team that kills more is not automatically better if it

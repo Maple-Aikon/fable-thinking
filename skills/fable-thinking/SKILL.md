@@ -8,7 +8,7 @@ keywords: [reasoning, calibration, hypotheses, verification, rigor, evidence, fa
 argument-hint: "[task or question to reason through]"
 metadata:
   author: agentkit
-  version: "1.15.0"
+  version: "1.16.0"
 ---
 
 # Fable Thinking
@@ -529,6 +529,20 @@ goot rank  --scores scores.json --keep 2 --recompute              # prune, no mo
 goot floor --ask "<the request>" --answer draft.md --strict       # leftovers, no model
 ```
 
+`goot merge --judge judges.json` takes the same file. It uses the file for
+the **scores**; the merged answer is still written by a model, so without a
+key it returns the best candidate **unmerged** and says so (exit 3). A judge
+file supplies a score, not a synthesis. `--judge` on a command that does not
+score (`rank`, `floor`, `rubric`, …) exits 2 rather than ignoring the flag.
+
+**Which command, and what happens without a key.** Twelve commands, and the
+question is rarely "what does it do" but "which one, and what do I do when
+there is no model". The decision table — which commands need a model, what
+each one does without `api_key`, the exit codes (0 ok, 1 the answer failed
+its check, 2 could not run, 3 degraded) — is in
+`references/graph-operations.md`, under "Which command, and what happens
+without a key".
+
 `--judge` reads a file in the shape `goot score --json` emits:
 `{"judge": "<who judged>", "scores": [{"branch_id": "c1", "dims": {…},
 "source": "LLM_JUDGE", "weakest_link": "…"}]}`. Four rules, and the tool
@@ -602,9 +616,9 @@ attack?", and it should be reported as such rather than hidden.
 **A replay never regenerates the branches, so it never re-scores them either.**
 The scores it reads are the scores the original run produced. If you want the
 merged answer judged, judge it separately and hand the judgement over as a
-judge file — `goot merge` scores what it merges with the same judge it always
-used, which would give the merged answer a fresh score from a judge that has
-already seen the branches.
+judge file — `goot merge --judge <file>` scores what it merges with **your**
+judge, rather than with the judge it always used, which would give the merged
+answer a fresh score from a judge that has already seen the branches.
 
 Report what the tool reported: a `HEURISTIC` score is not a judgement, a
 degraded run is weaker evidence, and the score table's weakest link belongs in
@@ -723,7 +737,7 @@ is the deliverable type, not a word in the ask.
 | `references/engineering-standards.md` | Writing or reviewing non-trivial code; any module, service, schema, API, or infrastructure design; design reviews: principles, code standards, system design standards, review checklist. |
 | `references/debugging-root-cause.md` | Any failure, flaky behavior, regression, incident, or recurring bug: reproduce, differential diagnosis, causal chain to the root, fix at the cause's altitude, prove both ways, prevent recurrence. |
 | `references/solution-exploration.md` | Before committing to an approach: criteria first, a real option set, cheapest kill-tests, timeboxed spikes, simplest sufficient choice, legible decision record. |
-| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the `goot` binary (built from `tools/goot/`) that performs the graph mechanically, including `goot replay` (re-run the red team on a frozen run) and what its three exit-3 causes mean. |
+| `references/graph-operations.md` | Open-ended work where one answer is not enough: fan out into materially different branches, judge them adversarially against a rubric, kill the weak ones, merge the survivors — and the `goot` binary (built from `tools/goot/`) that performs the graph mechanically, including `goot replay` (re-run the red team on a frozen run), what its three exit-3 causes mean, and the decision table for all twelve commands: which need a model, what each does without `api_key`, and the exit codes. |
 | `references/tree-of-thoughts.md` | Before any multi-path reasoning run: the BFS loop and its per-task parameters, the GoO mode, the three task types, the offline deterministic scorer (`goot score-thoughts` — scores a batch of thoughts with no LLM call), and the sanity check that a graph is worth its overhead. |
 | `references/routing.md` | When choosing between a beam of candidates and a graph that merges and repairs — the five keyword groups, the test cases, and the words that must NOT trigger a graph. |
 | `references/got-primitives.md` | Before writing or running a GoO graph: the nine operations, what each one costs, and three worked examples that between them cover all nine. |

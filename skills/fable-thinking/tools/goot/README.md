@@ -26,6 +26,24 @@ goot rubric          # the scoring rubric + branch personas, as JSON
 goot selftest        # verifies the install without touching the network
 ```
 
+`goot score --judge <file>` and `goot merge --judge <file>` take the scores
+from an outside judge and need no model for the scoring stage. `merge` still
+needs a model to write the merged answer; without one it returns the best
+candidate unmerged and exits 3.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | the run did what it was asked, and the output is what it claims |
+| 1 | it ran, and the answer failed its check |
+| 2 | it could not run: a missing flag, an unreadable file, a contradictory flag pair, or a missing model |
+| 3 | it ran but degraded: a stage fell back to the heuristic, or no model was available (`--allow-degraded` makes it 0) |
+
+Which of the twelve commands needs a model, and what each one does without
+`api_key`: `../../references/graph-operations.md`, under "Which command, and
+what happens without a key".
+
 Run `goot --help` for the full option list.
 
 ## Two shapes of search
