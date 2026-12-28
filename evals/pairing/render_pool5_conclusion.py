@@ -37,19 +37,8 @@ from analyze_pool5 import (  # noqa: E402
     cell_utility, dedupe, holm, load, mean_ci, sign_test_p,
 )
 
-PAIRS = [
-    ("w2_vs_w4_obj", "w2-obj", "w4-obj"),
-    ("w3_vs_w4_obj", "w3-obj", "w4-obj"),
-    ("w2_vs_w3_obj", "w2-obj", "w3-obj"),
-    ("w2_vs_w4_noobj", "w2-noobj", "w4-noobj"),
-    ("w3_vs_w4_noobj", "w3-noobj", "w4-noobj"),
-    ("w2_vs_w3_noobj", "w2-noobj", "w3-obj"),
-    ("obj_vs_noobj_w2", "w2-noobj", "w2-obj"),
-    ("obj_vs_noobj_w3", "w3-noobj", "w3-obj"),
-    ("obj_vs_noobj_w4", "w4-noobj", "w4-obj"),
-]
-# the pair table above is only used for its names; the real third arm of
-# the last three pairs is fixed here so a typo cannot change the reading
+# The pair table below is the fixed set of 9 comparisons. It is written out
+# in full (no derived names) so a typo cannot silently change the reading.
 PAIRS = [
     ("w2_vs_w4_obj", "w2-obj", "w4-obj"),
     ("w3_vs_w4_obj", "w3-obj", "w4-obj"),
@@ -193,6 +182,11 @@ def main(raw_path):
 
     print("**Đọc các so sánh theo luật đã chốt trước lô** (ngưỡng Holm đầu tiên với 9 so sánh "
           "= 0,05/9 ≈ 0,0056):\n")
+    print("*Lưu ý (giới hạn m5):* alias judge xoay vòng backend mỗi request, nên mỗi cell có thể "
+          "đã được chấm bởi một backend khác nhau. Nhiễu backend là một phần của **độ nhiễu của "
+          "phép chấm** ⇒ (i) CI phải đủ rộng, (ii) kết luận dựa trên **hiệu ứng lớn và nhất quán "
+          "theo từng fixture**, không dựa trên p sát ngưỡng, (iii) một phát hiện nhỏ **không** "
+          "được diễn giải là tác động thật của width.\n")
 
     results = []
     raw_ps = []
@@ -275,6 +269,10 @@ def main(raw_path):
           "merge nhận (`prune` lấy `keep` = 2 branch đầu tiên chưa bị giết, quét toàn bộ danh sách "
           "score). Lô này đo **tầng chất lượng đỏ-team** — branch nào bị giết và nội dung objection "
           "đưa vào prompt merge — chứ không đo 'merge thấy ít nguyên liệu hơn'.")
+    print("- Giới hạn (m5): judge là **alias** xoay vòng backend mỗi request ⇒ \"cùng model\" ở đây là "
+          "\"cùng alias\", và độ nhiễu backend là một phần của độ nhiễu phép chấm. Vì vậy mức nền "
+          "rubric **không** so sánh được giữa các lô có judge khác nhau, và một phát hiện nhỏ không "
+          "đủ để gọi là tác động thật của width.")
     print("- Giới hạn (m2): mọi so sánh ở trên nằm **trong lô này**; không đối chiếu với lô pool-4. "
           "Giới hạn (m3): fixture 5 branch là xấp xỉ của pool production, không phải branch thật.")
     print("- Không tuyên bố hiệu quả tổng quát: đây là 8 fixture tổng hợp, một model merge, một model judge.")
