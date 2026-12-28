@@ -77,7 +77,17 @@ def main():
     ap.add_argument("--branches", type=int, default=4)
     ap.add_argument("--keep", type=int, default=2)
     ap.add_argument("--timeout", type=int, default=1200)
+    ap.add_argument("--resume", action="store_true",
+                    help="skip a fixture whose solve.json is already usable "
+                         "(same branch/score count as requested)")
     args = ap.parse_args()
+
+    # The binary is copied into each work dir and run with cwd=work, so a
+    # relative --goot path would be resolved against the work dir, not the
+    # repo. Resolve it once, here.
+    args.goot = os.path.abspath(args.goot)
+    args.config = os.path.abspath(args.config)
+    args.out = os.path.abspath(args.out)
 
     os.makedirs(args.out, exist_ok=True)
 
@@ -87,14 +97,30 @@ def main():
             slug = "{}-r{}".format(task["slug"], rep)
             work = os.path.join(args.out, slug)
             os.makedirs(work, exist_ok=True)
+            target = os.path.join(work, "solve.json")
+            if args.resume and os.path.exists(target):
+                try:
+                    prev = json.load(open(target))
+                    n_br = len(prev.get("branches") or [])
+                    n_sc = len(prev.get("scores") or [])
+                    if n_br == args.branches and n_sc == args.branches:
+                        print("{} skip (resume, {} branches already frozen)".format(
+                            slug, n_br), flush=True)
+                        made.append(target)
+                        continue
+                except Exception:  # noqa: BLE001 - unreadable: redo it
+                    pass
             # `goot` reads goot-config.json from the directory of ITS OWN binary,
             # so copy the binary in and put the config beside it (same trick the
             # replay harness uses).
             local_bin = os.path.join(work, "goot")
-            shutil.copy(args.goot, local_bin)
-            os.chmod(local_bin, 0o755)
+            # Copy through a temp name and rename: a plain copy onto a path
+            # that a previous run still has open fails with ETXTBSY.
+            tmp_bin = local_bin + ".new"
+            shutil.copy(args.goot, tmp_bin)
+            os.chmod(tmp_bin, 0o755)
+            os.replace(tmp_bin, local_bin)
             shutil.copy(args.config, os.path.join(work, "goot-config.json"))
-            target = os.path.join(work, "solve.json")
             errfile = os.path.join(work, "solve.err")
             cmd = [
                 local_bin, "solve",
@@ -115,12 +141,35 @@ def main():
             elapsed = time.time() - started
             try:
                 data = json.load(open(target))
-                ok = len(data.get("branches") or []) >= 2 and len(data.get("scores") or []) >= 2
+                n_br = len(data.get("branches") or [])
+                n_sc = len(data.get("scores") or [])
+                ok = n_br == args.branches and n_sc == args.branches
+                if not ok:
+                    print("  ! {} has {} branches / {} scores, wanted {}".format(
+                        slug, n_br, n_sc, args.branches), flush=True)
             except Exception as exc:  # noqa: BLE001
                 ok = False
                 print("  ! {} unreadable: {}".format(slug, exc))
             print("{} exit={} ok={} {:.0f}s".format(slug, code, ok, elapsed), flush=True)
             if ok:
+                meta = {
+                    "generated": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "branches": args.branches,
+                    "keep": args.keep,
+                    "model": None,
+                    "base_url": None,
+                    "note": "branches and scores are model-dependent ground "
+                            "truth; the judge that wrote `scores` is the same "
+                            "family used elsewhere in the audit.",
+                }
+                try:
+                    cfg = json.load(open(os.path.join(work, "goot-config.json")))
+                    meta["model"] = cfg.get("model")
+                    meta["base_url"] = cfg.get("base_url")
+                except Exception:  # noqa: BLE001
+                    pass
+                with open(os.path.join(work, "fixture-meta.json"), "w") as fh:
+                    json.dump(meta, fh, indent=2)
                 made.append(target)
             else:
                 print("  ! skipping {} (not a usable fixture)".format(slug), flush=True)
