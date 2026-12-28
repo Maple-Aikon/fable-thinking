@@ -151,7 +151,8 @@ def write_workdir(workdir, base_url, model, api_key):
     return binary
 
 
-def attempt(binary, fixture_path, ids, timeout, objection=True, production_path=False):
+def attempt(binary, fixture_path, ids, timeout, objection=True, production_path=False,
+            offset=0):
     """One replay of the red team on a named set of branches.
 
     By default the replay measures the red team's DECISION alone: the
@@ -172,6 +173,8 @@ def attempt(binary, fixture_path, ids, timeout, objection=True, production_path=
             "--shortlist", str(len(ids)),
             "--json",
         ]
+        if offset:
+            cmd += ["--shortlist-offset", str(offset)]
     else:
         cmd = [
             binary, "replay",
@@ -247,7 +250,7 @@ def attempt(binary, fixture_path, ids, timeout, objection=True, production_path=
 
 def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
              api_key, timeout, attempts=ATTEMPTS, objection=True,
-             production_path=False):
+             production_path=False, offset=0):
     """One cell of the ladder, retried while the transport fails."""
     work = tempfile.mkdtemp(prefix="wl-")
     try:
@@ -258,7 +261,8 @@ def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
             tries += 1
             row = attempt(binary, fixture_path, ids, timeout,
                           objection=objection,
-                          production_path=production_path)
+                          production_path=production_path,
+                          offset=offset)
             if not row.get("error"):
                 break
             if row.get("rate_limited"):
@@ -266,6 +270,7 @@ def run_cell(fixture_path, ids, layout_index, width, repeat, base_url, model,
                 time.sleep(RATE_LIMIT_WAIT * (attempt_no + 1))
         row["width"] = width
         row["layout"] = layout_index
+        row["offset"] = offset
         row["fixture"] = os.path.basename(os.path.dirname(fixture_path))
         row["model"] = model
         row["shown"] = row.get("shown", list(ids))
@@ -329,12 +334,35 @@ def main():
         name = os.path.basename(os.path.dirname(path))
         designs.append((path, name, layouts(ids)))
 
+    # A job is (path, name, ids, layout_index, width, repeat, offset).
+    #
+    # In the decision-only mode the shortlist IS the set of branch ids, so
+    # the layouts (eight permutations of the pool) are what balances the
+    # design: every branch sits in every position twice.
+    #
+    # In the production mode the shortlist is chosen by SCORE RANK, so a
+    # permutation of the ids changes nothing - the red team sees the same
+    # branches in the same order whatever the ids are called. Balancing
+    # there has to come from the rank OFFSET: how far down the score list
+    # the shortlist starts. With a pool of N and a width of W there are
+    # N - W + 1 offsets, and the offsets are what make every branch of the
+    # pool appear in the shortlist the same number of times.
     jobs = []
     for path, name, layout_list in designs:
+        pool_size = len(layout_list[0])
         for repeat in range(args.repeats):
-            for layout_index, layout in enumerate(layout_list):
+            if args.production_path:
                 for width in widths:
-                    jobs.append((path, name, layout[:width], layout_index, width, repeat))
+                    for offset in range(0, pool_size - width + 1):
+                        ids = layout_list[0][:width]
+                        jobs.append((path, name, ids, offset, width, repeat,
+                                     offset))
+            else:
+                for layout_index, layout in enumerate(layout_list):
+                    for width in widths:
+                        jobs.append((path, name, layout[:width], layout_index,
+                                     width, repeat, 0))
+
     random.Random(20261226).shuffle(jobs)
 
     # A run that is interrupted (a quota that runs out, a machine that is
@@ -367,9 +395,9 @@ def main():
             pool.submit(
                 run_cell, path, ids, layout_index, width, repeat, args.base_url,
                 args.model, args.api_key, args.timeout, args.attempts,
-                not args.no_objection, args.production_path,
+                not args.no_objection, args.production_path, offset,
             )
-            for path, name, ids, layout_index, width, repeat in jobs
+            for path, name, ids, layout_index, width, repeat, offset in jobs
         ]
         # The rows are written as they arrive. A batch that is killed
         # halfway (a backend that runs out of quota, a machine that is
