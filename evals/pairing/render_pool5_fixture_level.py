@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import hashlib
 from collections import defaultdict
 
 sys.path.insert(0, "/home/maple/repos/fable-thinking/evals/pairing")
@@ -98,7 +99,12 @@ def fixture_level_diffs(rows, arm_a, arm_b):
 def main(raw_path):
     rows, dupes = dedupe(load(raw_path))
     n_fixtures_total = len({r.get("fixture") for r in rows})
+    n_measured = sum(1 for r in rows if cell_utility(r) is not None)
+    raw_sha = hashlib.sha256(open(raw_path, "rb").read()).hexdigest()
 
+    print("<!-- pool5-fixture-level: raw={} sha256={} cells={} fixtures={} dupes={} -->".format(
+        os.path.basename(raw_path), raw_sha, n_measured, n_fixtures_total, dupes))
+    print()
     print("#### Tầng suy luận theo fixture (n = {}) — đơn vị độc lập thật sự\n".format(
         n_fixtures_total))
     print("Mỗi arm có 24 cell, nhưng chỉ có **{} fixture độc lập**; ba repeat của một fixture là "
