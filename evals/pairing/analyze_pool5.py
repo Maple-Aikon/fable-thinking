@@ -145,6 +145,18 @@ def main():
     total_rows = len(rows)
 
     transport_errors = [r for r in rows if r.get("error")]
+    # Provenance: the rows of one batch must come from the same models.
+    # A proxy that rotates the backend behind one alias can make two
+    # arms look different when only the backend moved, so a change
+    # here invalidates the comparison and has to be said out loud.
+    models = defaultdict(set)
+    for r in rows:
+        models["merge_model"].add(r.get("merge_model"))
+        models["judge_model"].add(r.get("judge_model"))
+        models["merge_base_url"].add(r.get("merge_base_url"))
+        models["judge_base_url"].add(r.get("judge_base_url"))
+    provenance_ok = all(
+        len(v) <= 1 or None in v for v in models.values())
     judge_degraded = [r for r in rows if r.get("judge_degraded")]
     provider_failures = [r for r in rows if r.get("provider_failure")]
     judge_lost = [r for r in rows
@@ -162,6 +174,13 @@ def main():
     for row in (transport_errors + provider_failures)[:8]:
         print("   lost:", row.get("arm"), row.get("fixture"),
               row.get("repeat"), str(row.get("error") or row.get("provider_failure"))[:90])
+
+    print("== provenance: merge={} judge={}".format(
+        sorted(str(m) for m in models["merge_model"]),
+        sorted(str(m) for m in models["judge_model"])))
+    if not provenance_ok:
+        print("   !! WARNING: the rows of this batch do NOT all come from "
+              "the same model/backend - the comparison is not clean")
 
     print("\n== per arm (usable = a real measurement; lost = transport failure)")
     print("{:<12} {:>4} {:>7} {:>7} {:>7} {:>16} {:>9} {:>16} {:>8} {:>5}".format(

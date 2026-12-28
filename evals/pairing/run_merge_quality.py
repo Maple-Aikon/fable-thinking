@@ -295,6 +295,13 @@ def run_once(
         "width": arm["width"],
         "objection": arm["objection"],
         "offset": offset,
+        # Provenance: which model produced this row. A row that cannot
+        # say which model answered it cannot be compared with another
+        # row, and a proxy that rotates its backend behind one alias
+        # makes two arms look different when only the backend moved.
+        "merge_model": merge_model,
+        "merge_base_url": base_url,
+        "judge_base_url": judge_base_url,
     }
 
     started = time.time()
