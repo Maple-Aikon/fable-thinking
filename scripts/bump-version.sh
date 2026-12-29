@@ -2,12 +2,21 @@
 # Move the skill version everywhere at once.
 #
 #   scripts/bump-version.sh 1.16.0
+#   scripts/bump-version.sh 1.16.0 --stage
 #
 # The version lives in five places: the skill frontmatter, the plugin
 # manifest, the marketplace (twice) and the landing page. Bumping one of
 # them by hand is how the CI job "versions and metadata" went red twice —
 # the check exists precisely to catch a half-landed bump, but a bump that
 # fails in CI is a bump that has to be undone by hand.
+#
+# --stage stages every file the bump touched, so the commit cannot leave
+# one of them out. A half-staged bump is the same failure as a half-written
+# one: the tree looks bumped, the commit does not carry it, and CI finds
+# out after the push. It happened here for real — 1.16.1 went out with the
+# skill frontmatter left at 1.16.0 because the commit named four files and
+# forgot the fifth. The script had bumped it correctly; the commit threw
+# it away.
 #
 # The bump is atomic against the errors it can DETECT: every target is
 # read and validated and the new text is computed in memory first, and
@@ -24,9 +33,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NEW="${1:-}"
+STAGE=0
+if [ "${2:-}" = "--stage" ]; then
+  STAGE=1
+elif [ -n "${2:-}" ]; then
+  echo "usage: scripts/bump-version.sh <version> [--stage]" >&2
+  exit 2
+fi
 
 if [ -z "$NEW" ]; then
-  echo "usage: scripts/bump-version.sh <version>" >&2
+  echo "usage: scripts/bump-version.sh <version> [--stage]" >&2
   exit 2
 fi
 if ! printf '%s' "$NEW" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
@@ -124,3 +140,16 @@ PY
 # written — but check-versions.sh failing here means the script above had
 # a bug, not that the bump was half-applied.
 bash "$ROOT/scripts/check-versions.sh"
+
+# Stage exactly the files the bump touched. The list is computed here
+# rather than left to the caller, because the caller is where the 1.16.1
+# bump lost the skill frontmatter: it named four files by hand and the
+# fifth stayed out of the commit.
+if [ "$STAGE" = "1" ]; then
+  git -C "$ROOT" add -- \
+    skills/fable-thinking/SKILL.md \
+    .claude-plugin/plugin.json \
+    .claude-plugin/marketplace.json \
+    web/index.html
+  echo "staged: the skill frontmatter, the plugin manifest, the marketplace and the landing page"
+fi

@@ -78,6 +78,15 @@ jobs:
       - name: The version bump cannot land half-way
         run: bash scripts/test-bump-version.sh
 
+      # The release check is what would have caught 1.16.1 before the
+      # push: the tree carried the new version, the commit did not, and
+      # the archive in dist/ was not rebuilt to match.
+      - name: The release check catches a half-landed release
+        run: bash scripts/test-check-release.sh
+
+      - name: The tree and the archive agree, and everything is committed
+        run: bash scripts/check-release.sh
+
       - name: The JSON manifests parse
         run: |
           python3 -m json.tool .claude-plugin/plugin.json > /dev/null
