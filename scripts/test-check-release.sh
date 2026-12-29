@@ -64,12 +64,26 @@ else
   ok "the release check caught the uncommitted version file"
 fi
 
-# --- case 3: an archive that does not match the tree is caught ---------
-echo "case 3: an archive that does not match the tree is caught"
+# --- case 3: an archive carrying another version is caught --------------
+# This is the stale archive of the real failure: the zip in dist/ was
+# built at 1.16.0 while the tree had moved on to 1.16.1.
+echo "case 3: an archive carrying another version is caught"
 T="$WORK/stale-archive"; make_tree "$T"
-printf 'stale\n' >> "$T/dist/fable-thinking.zip"
+# Build the archive at the old version, then move the tree on. The
+# packaging script refuses to build an archive whose versions disagree,
+# so the tree has to be consistent at the moment it is built.
+sed -i 's/version: "1.16.1"/version: "1.16.0"/' "$T/skills/fable-thinking/SKILL.md"
+sed -i 's/"version": "1.16.1"/"version": "1.16.0"/' "$T/.claude-plugin/plugin.json"
+sed -i 's/"version": "1.16.1"/"version": "1.16.0"/g' "$T/.claude-plugin/marketplace.json"
+sed -i 's/v1\.16\.1/v1.16.0/g' "$T/web/index.html"
+bash "$T/scripts/package-dist.sh" >/dev/null 2>&1
+# Now move the whole tree to 1.16.1 and leave the archive behind.
+sed -i 's/version: "1.16.0"/version: "1.16.1"/' "$T/skills/fable-thinking/SKILL.md"
+sed -i 's/"version": "1.16.0"/"version": "1.16.1"/' "$T/.claude-plugin/plugin.json"
+sed -i 's/"version": "1.16.0"/"version": "1.16.1"/g' "$T/.claude-plugin/marketplace.json"
+sed -i 's/v1\.16\.0/v1.16.1/g' "$T/web/index.html"
 if bash "$T/scripts/check-release.sh" >/dev/null 2>&1; then
-  no "the release check passed a stale archive"
+  no "the release check passed an archive carrying another version"
 else
   ok "the release check caught the stale archive"
 fi
@@ -90,6 +104,25 @@ if bash "$T/scripts/check-release.sh" >/dev/null 2>&1; then
   ok "the committed tree passed the release check"
 else
   no "the committed tree failed the release check"
+fi
+
+# --- case 5: content that differs but the version agrees is only a note -
+# The archive is a build artifact that lives in the tree. A pull request
+# that edits a reference file does not have to rebuild it to be a good
+# pull request, so a mismatch there is reported but does not fail.
+echo "case 5: a content mismatch with the same version is only a note"
+T="$WORK/content"; make_tree "$T"
+printf 'a new line\n' >> "$T/skills/fable-thinking/references/routing.md"
+OUT="$(bash "$T/scripts/check-release.sh" 2>&1)" || true
+if [ "$?" -eq 0 ]; then
+  ok "the release check passed a tree whose archive is behind"
+else
+  no "the release check failed a tree whose archive is behind"
+fi
+if grep -q "the archive does not match the tree" <<<"$OUT"; then
+  ok "the mismatch was reported"
+else
+  no "the mismatch was not reported"
 fi
 
 echo

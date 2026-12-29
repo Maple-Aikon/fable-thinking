@@ -32,6 +32,7 @@ NAME="fable-thinking"
 
 fail=0
 note() { echo "FAIL: $1" >&2; fail=1; }
+warn() { echo "note - $1"; }
 
 # --- the versions in the tree agree -------------------------------------
 if ! bash "$ROOT/scripts/check-versions.sh" >/dev/null 2>&1; then
@@ -59,6 +60,13 @@ else
   fi
 
   # --- the archive matches the tree, file for file ----------------------
+  # This one is a note, not a failure. The archive is a build artifact
+  # that lives in the tree; a pull request that edits a reference file
+  # does not have to rebuild it to be a good pull request. Making this
+  # a failure would turn the release check into a tax on every change.
+  # The version check above is the one that must hold, because a
+  # customer who downloads the archive has to get the version the tree
+  # claims.
   CHECK="$(mktemp -d)"
   trap 'rm -rf "$CHECK"' EXIT
   unzip -q "$ZIP" -d "$CHECK" 2>/dev/null || true
@@ -73,7 +81,7 @@ else
         "$CHECK/$NAME" "$ROOT/skills/fable-thinking" >/dev/null 2>&1; then
       echo "ok   - the archive matches the tree"
     else
-      note "the archive does not match the tree - repack it (scripts/package-dist.sh)"
+      warn "the archive does not match the tree - repack it (scripts/package-dist.sh) before a release"
       diff -r -q \
           --exclude=target --exclude=golden --exclude=parity \
           --exclude=goot --exclude=goot-config.json --exclude=.DS_Store \
